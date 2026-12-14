@@ -99,19 +99,19 @@ jobs:
           done
           ldid -S"app-bundle/gecko-src/jit_helper.entitlements" "$APP/jb_ptrace_jit"
           # 拷贝主可执行 + 扩展 + JIT helper 到 prebuilt 供单包脚本回填
-          cp "$APP/DSHNativeApp" prebuilt/DSHNativeApp
-          cp "$APP/jb_ptrace_jit" prebuilt/jb_ptrace_jit
-          rm -rf prebuilt/PlugIns
-          mkdir -p prebuilt/PlugIns
-          cp -R "$APP/PlugIns/DSHWidgetExtension.appex" prebuilt/PlugIns/
-          lipo -info prebuilt/DSHNativeApp
-          shasum -a 256 prebuilt/DSHNativeApp
+          cp "$APP/DSHNativeApp" app-bundle/prebuilt/DSHNativeApp
+          cp "$APP/jb_ptrace_jit" app-bundle/prebuilt/jb_ptrace_jit
+          rm -rf app-bundle/prebuilt/PlugIns
+          mkdir -p app-bundle/prebuilt/PlugIns
+          cp -R "$APP/PlugIns/DSHWidgetExtension.appex" app-bundle/prebuilt/PlugIns/
+          lipo -info app-bundle/prebuilt/DSHNativeApp
+          shasum -a 256 app-bundle/prebuilt/DSHNativeApp
           lipo -info "$APP/PlugIns/Reynard Helper.appex/Reynard Helper"
       - uses: actions/upload-artifact@v4
         with:
           name: DSHNativeApp-bundle
           path: |
-            prebuilt/DSHNativeApp
-            prebuilt/jb_ptrace_jit
-            prebuilt/PlugIns/**
+            app-bundle/prebuilt/DSHNativeApp
+            app-bundle/prebuilt/jb_ptrace_jit
+            app-bundle/prebuilt/PlugIns/**
           if-no-files-found: error
