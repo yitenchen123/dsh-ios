@@ -500,13 +500,27 @@ fi
 # +ios24.x 的 changelog 只写在 stage 副本里：共享 control 原文件一个字节不动。
 # +ios18 是已冻结的对照档（927b5308…），当前源码面向 +ios24.6，不再承诺
 # 从当前 HEAD 重新构建 +ios18 能 1:1 复现当时的历史产物。
-case "$TAG" in ios24.1|ios24.2|ios24.3|ios24.4|ios24.5|ios24.6|ios24.7|ios24.8|ios24.9|ios24.10|ios24.11|ios24.12) ;; *) skip_changelog=1 ;; esac
+case "$TAG" in ios24.1|ios24.2|ios24.3|ios24.4|ios24.5|ios24.6|ios24.7|ios24.8|ios24.9|ios24.10|ios24.11|ios24.12|ios30) ;; *) skip_changelog=1 ;; esac
 if [ "${skip_changelog:-0}" != "1" ]; then
     python3 - "$STAGE/DEBIAN/control" "$TAG" <<'PY'
 import sys
 p, tag = sys.argv[1:3]
 s = open(p, encoding='utf-8').read()
 extra = ""
+if tag == "ios30":
+    extra = """ * 引擎升级到 DSH 0.3.0-rc.2（含 dsh-cua / dsh-computer-use「操作电脑」
+   能力包），为 DeepSeek V4 提供宿主；Node 24 的 --expose-internals 回退
+   补丁让无原生 addon 的 iOS 也能正常启动；鉴权 token 兼容新包
+   dsh-host-authentication-token；
+ * 内嵌 Gecko 渲染层：越狱 App 里 WKWebView 起不了 WebContent XPC，改用
+   随包下发的 GeckoView/GeckoShell + Reynard Helper 扩展（jb_ptrace_jit
+   给引擎进程开 JIT），App 内直接全屏打开 DSH Web 工作台，右上角 ✕ 可退出；
+ * 原生对话界面继续保留（会话/思考/工具卡/审批/计划/子智能体）；
+ * 去掉注入 SpringBoard 的 HUD 药丸插件（不再挡视野）：进度改由 App 原生
+   Live Activity / 灵动岛与锁屏实时显示（ActivityKit + DSHWidgetExtension），
+   升级时自动清理旧 dsh-ios-hud.dylib / plist；App 退后台以静音音频保活
+   持续刷新进度；装完无需 respring，建议重启 App 一次。
+"""
 if tag == "ios24.12":
     extra = """ * 像官方桌面端那样：点开 App 即主动拉起 DSH 引擎 —— 原生 App 启动时
    调用包内 setuid helper 执行幂等的 dsh-app-ctl ensure，daemon 没跑才
@@ -670,7 +684,11 @@ elif tag == "ios24.2":
  * iOS(darwin) 目录选择器强制走 browse 后端（Web Clip 无原生选择器），
    「选择工作区目录」可列目录/新建文件夹；装/卸零写入 $DSH_HOME。
 """
-block = """ 本版（+%s）真机回归修复（iPhone X / A11 / iOS 16.7.x）：
+if tag == "ios30":
+    block = """ 本版（+%s）升级要点：
+%s""" % (tag, extra)
+else:
+    block = """ 本版（+%s）真机回归修复（iPhone X / A11 / iOS 16.7.x）：
  * 去掉 Node 24 已删除的 --no-expose-wasm（tier.sh / pnpm / 插件子进程）；
    A11 上四档原生 JIT 全 SIGBUS 时，唯一可用的零 JIT 档不再被 bad option(9) 挡死；
  * 全部短命 node 调用统一走 node-safe（--jitless + fetch-shim），
@@ -684,6 +702,11 @@ i = s.index('\nHomepage:')
 # block 自带结尾换行，s[i:] 也以 \nHomepage: 开头；去掉 block 的尾换行，
 # 否则中间会多出一个空行，dpkg-deb 会报「several package info entries」。
 s = s[:i] + '\n' + block.rstrip('\n') + s[i:]
+if tag == "ios30":
+    s = s.replace("（原生对话界面 + rc.3 引擎，单 deb）",
+                  "（原生界面 + 内嵌 Gecko + 0.3.0-rc.2 引擎，单 deb）")
+    s = s.replace("DSH 0.2.2-rc.3 纯 JS 引擎树", "DSH 0.3.0-rc.2 纯 JS 引擎树")
+    s = s.replace("进度只上灵动岛。", "进度只上原生灵动岛。")
 open(p, 'w', encoding='utf-8').write(s)
 PY
 fi

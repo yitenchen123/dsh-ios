@@ -11,6 +11,14 @@
 **当前推荐档位是 `+ios24.12.1` 正式版**（修复 24.12 的点开即闪退 + 进度只上灵动岛 + 操控彻底真人化，完整保留 24.11 全屏 WebView / 动态端口 / 无书签与 24.12 主动拉起 / 终端复用），
 详见下方「正式版 +ios24.12.1」章节与 `one-package/README.md`。
 
+> **最新实验档 `+ios30`（0.3.0-rc.2 引擎 + 内嵌 Gecko + 原生灵动岛进度）**：
+> `dev.airdevs.dsh_0.3.0-rc.2+ios30_iphoneos-arm64.deb`。
+> ① 引擎升级到 DSH **0.3.0-rc.2**（含 `dsh-cua` / `dsh-computer-use`「操作电脑」能力包）；
+> ② 原生 App 内嵌 **Gecko** 渲染层（GeckoView / GeckoShell / Reynard Helper + `jb_ptrace_jit`），
+> 越狱手签 App 不再受 WKWebView WebContent XPC 限制，App 内全屏打开 DSH Web 工作台，右上角 ✕ 退出；
+> ③ **移除注入 SpringBoard 的 HUD 药丸插件**（不再挡视野），进度改由 App 原生 **Live Activity / 灵动岛**
+> 实时显示（ActivityKit + `DSHWidgetExtension`），App 退后台用静音音频保活持续刷新；升级自动清理旧 HUD。
+
 ---
 
 ## 正式版 · `+ios24.12.1`（2026-11-21，闪退修复 + 灵动岛唯一进度 + 真人化）
