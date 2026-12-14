@@ -46,7 +46,6 @@ jobs:
             -target DSHWidgetExtension \
             -configuration Release \
             -sdk iphoneos \
-            -derivedDataPath build/derived \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             build
@@ -54,7 +53,6 @@ jobs:
             -target DSHNativeApp \
             -configuration Release \
             -sdk iphoneos \
-            -derivedDataPath build/derived \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             build
