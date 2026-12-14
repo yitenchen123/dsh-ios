@@ -13,7 +13,7 @@ on:
 
 jobs:
   app:
-    runs-on: macos-15 # arm64 (M1)；macos-14 标签已下线（2026-11 实测不可用）
+    runs-on: xcode-27 # 2026-12 实测可用：macos-15 标签已排队不调度
     steps:
       - uses: actions/checkout@v4
       - name: Install tooling

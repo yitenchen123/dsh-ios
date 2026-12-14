@@ -33,6 +33,9 @@ APP="$X/var/jb/Applications/DSH.app"
 LDPLIST="$X/var/jb/Library/LaunchDaemons/dev.airdevs.dsh.plist"
 WCPLIST="$D/webclip/Info.plist"
 CONN="$NM/@deepseek-ai/dsh-client-connection/lib/index.js"
+if [ -f "$NM/@deepseek-ai/dsh-host-authentication-token/lib/index.js" ]; then
+    CONN="$NM/@deepseek-ai/dsh-host-authentication-token/lib/index.js"
+fi
 
 sec "1) deb 布局（引擎 + APP + 全屏 Web Clip + extras 全在一个包里）"
 for f in "$NM/@deepseek-ai/dsh/lib/bin.js" "$D/bin/node" "$D/webclip/Info.plist" \
@@ -51,11 +54,11 @@ if dpkg-deb -c "$DEB" | grep 'dsh-app-helper' | grep -q 'rws'; then
 else bad "setuid helper 丢了 setuid 位（App 无法拉起 daemon）"; fi
 
 sec "2) DSH 版本与固定 token 补丁"
-python3 - "$NM/@deepseek-ai/dsh/package.json" <<'PY'
+python3 - "$NM/@deepseek-ai/dsh/package.json" "${DSH_KERNEL_VERSION:-0.2.2-rc.3}" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1], encoding='utf-8'))
-assert d.get('version') == '0.2.2-rc.3', '不是最新 rc.3: %s' % d.get('version')
-print('  [ OK ] DSH version = 0.2.2-rc.3')
+assert d.get('version') == sys.argv[2], '版本不符: %s (期望 %s)' % (d.get('version'), sys.argv[2])
+print('  [ OK ] DSH version = ' + sys.argv[2])
 PY
 R=$?; [ "$R" -eq 0 ] && PASS=$((PASS+1)) || FAIL=$((FAIL+1))
 python3 - "$NM" "$TOKEN" <<'PY'
@@ -65,13 +68,17 @@ hits = 0
 for dp, dns, fns in os.walk(root):
     for n in fns:
         p = os.path.join(dp, n)
-        if p.replace('\\', '/').endswith('dsh-client-connection/lib/index.js'):
+        norm = p.replace('\\', '/')
+        if (norm.endswith('dsh-client-connection/lib/index.js') or
+                norm.endswith('dsh-host-authentication-token/lib/index.js')):
             s = open(p, encoding='utf-8').read()
+            if 'processLaunchToken' not in s and 'DSH_WEB_TOKEN' not in s:
+                continue
             assert 'process.env.DSH_WEB_TOKEN' in s, '未打补丁: ' + p
             assert ('"'+tok+'"') in s, '缺省 token 不一致: ' + p
             hits += 1
 assert hits >= 1
-print('  [ OK ] %d 份 dsh-client-connection/lib/index.js 已固定 token 且缺省值一致' % hits)
+print('  [ OK ] %d 份 token 文件已固定且缺省值一致' % hits)
 PY
 R=$?; [ "$R" -eq 0 ] && PASS=$((PASS+1)) || FAIL=$((FAIL+1))
 for f in $(find "$NM" -path '*dsh-client-connection/lib/index.js'); do
@@ -171,14 +178,14 @@ node --check "$SP" >/dev/null 2>&1 && ok "session-persistence-jsonl 语法" || b
 node --check "$DP" >/dev/null 2>&1 && ok "directory-picker-auto 语法" || bad "directory-picker-auto 语法"
 
 sec "3c) 桌面入口（Web Clip 有 Title；+ios24.10 起 native APP 反转为主入口）"
-case "$VTAG" in ios24.*|ios25) NC=8 ;; *) NC=5 ;; esac
+case "$VTAG" in ios24.*|ios25|ios30) NC=8 ;; *) NC=5 ;; esac
 python3 - "$WCPLIST" "$APP/Info.plist" "$D/dsh-extras-postinst.sh" "$VTAG" <<'PY'
 import plistlib, sys
 wc = plistlib.load(open(sys.argv[1], 'rb'))
 app = plistlib.load(open(sys.argv[2], 'rb'))
 ex = open(sys.argv[3], encoding='utf-8').read()
 tag = sys.argv[4]
-native_primary = (tag in ('ios24.10', 'ios24.11', 'ios24.12', 'ios24.12.1', 'ios25'))
+native_primary = (tag in ('ios24.10', 'ios24.11', 'ios24.12', 'ios24.12.1', 'ios25', 'ios30'))
 checks = [
  ('Web Clip 有 Title（桌面图标不再叫 Untitled）', bool(wc.get('Title'))),
  ('Web Clip Title 为 DeepSeek Harness', wc.get('Title') == 'DeepSeek Harness'),
@@ -197,7 +204,7 @@ else:
      ('extras 不再 register 半屏 APP 图标', 'register' not in ex or all(
          l.strip().startswith('#') for l in ex.splitlines() if 'register' in l)),
     ]
-if tag.startswith('ios24.') or tag == 'ios25':
+if tag.startswith('ios24.') or tag in ('ios25', 'ios30'):
     # +ios24.1 起（含 +ios25）升级路径改为强制换进程；首版 +ios24 / +ios18 用 enable。
     checks += [
      ('extras 强制 bootout 旧 daemon（升级不再留随机 token 进程）', 'bootout' in ex),
@@ -218,7 +225,7 @@ R=$?; [ "$R" -eq 0 ] && PASS=$((PASS+NC)) || FAIL=$((FAIL+1))
 # 删除，nowasm 档 rc=9；doctor 硬编码 +ios15/Node22 大小造成 12 个误报 FAIL。
 # 只有 +ios24 档才打这套运行时补丁，+ios18 不做要求（保持原产物可复现）。
 case "$VTAG" in
-  ios24*|ios25)
+  ios24*|ios25|ios30)
     sec "3d) Node 24 运行时补丁（零 JIT 全链路 + 版本感知 doctor）"
     python3 - "$X" "$TOKEN" <<'PY'
 import os, sys, plistlib
@@ -373,7 +380,7 @@ else ok "postinst/prerm/extras 均零写入 \$DSH_HOME"; fi
 
 sec "6) control 元数据"
 grep -q '^Package: dev.airdevs.dsh$' "$TMP/DEBIAN/control" && ok "包名正确" || bad "包名错误"
-grep -q "^Version: 0.2.2-rc.3+${VTAG}\$" "$TMP/DEBIAN/control" && ok "版本 rc.3+${VTAG}" || bad "版本错误"
+grep -q "^Version: ${DSH_KERNEL_VERSION:-0.2.2-rc.3}+${VTAG}\$" "$TMP/DEBIAN/control" && ok "版本 ${DSH_KERNEL_VERSION:-0.2.2-rc.3}+${VTAG}" || bad "版本错误"
 grep -q '^Architecture: iphoneos-arm64$' "$TMP/DEBIAN/control" && ok "架构 iphoneos-arm64" || bad "架构错误"
 grep -q 'Replaces: dev.airdevs.dsh-app' "$TMP/DEBIAN/control" && ok "Replaces 独立 App 包" || bad "缺 Replaces"
 
@@ -415,7 +422,13 @@ grep -qF '127.0.0.1:8091/mcp' "$PBDIR/ensure-config.cjs" \
 grep -qF 'hud_diag' "$X/var/jb/usr/bin/dsh-phone-bridge-ctl" \
     && ok "ctl 含 hud 诊断命令" || bad "ctl 缺 hud 诊断命令"
 HDYL="$X/var/jb/Library/MobileSubstrate/DynamicLibraries/dsh-ios-hud.dylib"
-if [ -f "$HDYL" ]; then
+if [ "$VTAG" = "ios30" ]; then
+    # +ios30：SpringBoard HUD 药丸必须已移除（挡视野），进度改走 App 原生 Live Activity
+    [ ! -e "$HDYL" ] && ok "SpringBoard HUD dylib 已移除（不再挡视野）" || bad "仍带 SpringBoard HUD dylib"
+    [ ! -e "$X/var/jb/Library/MobileSubstrate/DynamicLibraries/dsh-ios-hud.plist" ] && ok "HUD 注入 plist 已移除" || bad "仍带 HUD 注入 plist"
+    grep -qF 'DSHLiveBridge' "$HERE/../app-bundle/native-ui/DSHAppDelegate.m" && ok "App 进度轮询接入原生 Live Activity" || bad "未接入 Live Activity"
+    grep -qF 'rm -f "$DYLDIR/dsh-ios-hud.dylib"' "$D/dsh-extras-postinst.sh" && ok "postinst 升级清理旧 HUD" || bad "postinst 未清理旧 HUD"
+elif [ -f "$HDYL" ]; then
     HM=$(od -An -tx1 -N4 "$HDYL" 2>/dev/null | tr -d ' \n')
     [ "$HM" = "cffaedfe" ] && ok "HUD dylib 为 arm64 Mach-O" || bad "HUD dylib magic 异常 ($HM)"
     # 旧二进制没有 ack / 常驻态；缺这两串说明仍会「完全不可见」。
@@ -427,8 +440,10 @@ if [ -f "$HDYL" ]; then
     grep -aqF '/var/jb/Library/MobileSubstrate' "$HDYL" \
         && ok "HUD install_name 为 rootless 路径" || bad "HUD install_name 未改 rootless"
 else bad "deb 缺 HUD dylib"; fi
-grep -qF 'HUDSTATE' "$D/dsh-extras-postinst.sh" \
-    && ok "postinst 把 HUD 状态目录属主设为 mobile" || bad "postinst 未处理 HUD 目录属主"
+if [ "$VTAG" != "ios30" ]; then
+  grep -qF 'HUDSTATE' "$D/dsh-extras-postinst.sh" \
+      && ok "postinst 把 HUD 状态目录属主设为 mobile" || bad "postinst 未处理 HUD 目录属主"
+fi
 
 sec "7c) +ios24.9 操控效率（固定工具集 / 增量读屏 / 串行围栏 / 交互控制）"
 # 独立核验：直接从 deb 解包结果查，不复用构建脚本结论。对应「全面参考
@@ -596,7 +611,7 @@ if [ "$VTAG" = "ios24.12" ] || [ "$VTAG" = "ios24.12.1" ]; then
   ' >/dev/null 2>&1 && { echo "  [ OK ] 终端复用探活黑盒（303 命中）"; PASS=$((PASS+1)); } || FAIL=$((FAIL+1))
 fi
 
-if [ "$VTAG" = "ios25" ]; then
+if [ "$VTAG" = "ios25" ] || [ "$VTAG" = "ios30" ]; then
   sec "7g) +ios25 原生对话界面（1:1 复刻 DSH Web UI）+ 导入 + Live Activity"
   NU="$HERE/../app-bundle/native-ui"
   # 根控制器 = 原生会话列表（不再是 WKWebView）

@@ -424,7 +424,7 @@ if command -v ldid >/dev/null 2>&1; then
     ldid -S"$ENT" "$APPST/DSHNativeApp" 2>/dev/null || true
     ldid -S"$GENT" "$APPST/PlugIns/Reynard Helper.appex/Reynard Helper" 2>/dev/null || true
     ldid -S"$APPB/gecko-src/jit_helper.entitlements" "$APPST/jb_ptrace_jit" 2>/dev/null || true
-    find "$APPST/Frameworks" -type f \( -name "*.dylib" -o -name "XUL" -o -name "GeckoShell" -o -name "GeckoView" \) -print0 | while IFS= read -r -d '' f; do
+    for f in $(find "$APPST/Frameworks" -type f \( -name "*.dylib" -o -name "XUL" -o -name "GeckoShell" -o -name "GeckoView" \) 2>/dev/null); do
         ldid -S"$ENT" "$f" 2>/dev/null || true
     done
     echo "    Gecko Frameworks/PlugIns 已伪签"
