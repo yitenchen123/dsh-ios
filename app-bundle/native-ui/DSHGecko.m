@@ -145,6 +145,22 @@ typedef const char *(*DSHVersionFn)(void);
                                               selector:@selector(syncPageBackground)
                                               userInfo:nil repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:_bgTimer forMode:NSRunLoopCommonModes];
+
+    // 关闭按钮：Gecko 是 modal 呈现，必须留一个回退出口（否则只能杀 App）。
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+    [close setTitle:@"✕" forState:UIControlStateNormal];
+    close.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    [close setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    close.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.45];
+    close.layer.cornerRadius = 16;
+    close.frame = CGRectMake([UIScreen mainScreen].bounds.size.width - 44, 44, 32, 32);
+    close.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    [close addTarget:self action:@selector(dismissGecko) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:close];
+}
+
+- (void)dismissGecko {
+    [self dismissViewControllerAnimated:YES completion:nil];
 }
 
 - (void)dealloc {
