@@ -9,7 +9,7 @@ import ActivityKit
 struct DSHWidgetBundle: WidgetBundle {
     var body: some Widget {
         DSHProgressWidget()
-        if #available(iOS 16.1, *) {
+        if #available(iOS 16.2, *) {
             DSHProgressLiveActivity()
         }
     }
@@ -94,7 +94,7 @@ struct DSHProgressCard: View {
 }
 
 // iOS 16 灵动岛 Live Activity 呈现（系统强制药丸/岛形态）。
-@available(iOS 16.1, *)
+@available(iOS 16.2, *)
 struct DSHProgressLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: DSHProgressAttributes.self) { context in

@@ -33,7 +33,7 @@ struct DSHProgressAttributes: ActivityAttributes {
     var sessionTitle: String
 }
 
-@available(iOS 16.1, *)
+@available(iOS 16.2, *)
 struct DSHLiveActivityManager {
     static let groupID = "group.dev.airdevs.dsh"
     static let snapFile = "live-snapshot.json"

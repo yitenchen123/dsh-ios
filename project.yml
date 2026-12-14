@@ -4,13 +4,13 @@ name: DSHNativeApp
 options:
   bundleIdPrefix: dev.airdevs
   deploymentTarget:
-    iOS: "16.1"
+    iOS: "16.2"
   createIntermediateGroups: true
 
 settingGroups:
   common:
     PRODUCT_BUNDLE_IDENTIFIER: dev.airdevs.dsh.app
-    IPHONEOS_DEPLOYMENT_TARGET: "16.1"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.2"
     CODE_SIGNING_ALLOWED: NO
     CODE_SIGNING_REQUIRED: NO
     SWIFT_VERSION: "5.10"

@@ -11,7 +11,7 @@ class DSHLiveBridge: NSObject {
 
     @objc func startOrUpdate(title: String, verb: String, detail: String,
                              step: Int, total: Int, state: String) {
-        guard #available(iOS 16.1, *) else { return }
+        guard #available(iOS 16.2, *) else { return }
         let content = DSHProgressAttributes.ContentState(
             verb: verb, detail: detail, step: step, total: total, state: state)
         if let current = Activity<DSHProgressAttributes>.activities.first {
@@ -26,7 +26,7 @@ class DSHLiveBridge: NSObject {
     }
 
     @objc func end(verb: String, detail: String, step: Int, total: Int, state: String) {
-        guard #available(iOS 16.1, *) else { return }
+        guard #available(iOS 16.2, *) else { return }
         let content = DSHProgressAttributes.ContentState(
             verb: verb, detail: detail, step: step, total: total, state: state)
         for a in Activity<DSHProgressAttributes>.activities {
