@@ -56,7 +56,7 @@ targets:
         embed: true
 
   DSHWidgetExtension:
-    type: app_extension
+    type: app-extension
     platform: iOS
     settings:
       groups: [common]

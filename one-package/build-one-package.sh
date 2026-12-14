@@ -271,6 +271,16 @@ node --check "$SP" || { echo "构建中止：session-persistence-jsonl 语法错
 node --check "$DP" || { echo "构建中止：directory-picker-auto 语法错误" >&2; exit 1; }
 echo "    会话默认压缩=none（兼容明文 .jsonl）、iOS 目录选择器=browse（纯 JS）"
 
+# 0.3.0 起 dsh-app-boot 无条件 require 原生 addon（node-addon-require-builtin，
+# 只有 macOS/Linux/Windows .node）。iOS 用 --expose-internals 回退到内建 require。
+if [ -f "$NM/@deepseek-ai/dsh-app-boot/lib/index.js" ]; then
+    node "$ROOT/shims/apply_no_native_addon.cjs" "$NM" || exit 1
+    grep -q '__DSH_IOS_NO_NATIVE_ADDON__' "$NM/@deepseek-ai/dsh-app-boot/lib/index.js" || {
+        echo "构建中止：dsh-app-boot 原生 addon 回退未生效" >&2; exit 1; }
+    node --check "$NM/@deepseek-ai/dsh-app-boot/lib/index.js" || exit 1
+    [ ! -f "$NM/@deepseek-ai/dsh-app-boot/lib/worker/profile-resolution-bootstrap.js" ] ||         node --check "$NM/@deepseek-ai/dsh-app-boot/lib/worker/profile-resolution-bootstrap.js" || exit 1
+fi
+
 # ---------------------------------------------------------------- 3) 组装 stage
 echo "==> 组装 stage"
 mkdir -p "$STAGE/DEBIAN" "$STAGE/var/jb/usr/lib/dsh" "$STAGE/var/jb/usr/bin" \
