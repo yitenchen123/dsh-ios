@@ -19,6 +19,7 @@
 #import "DSHSessionListVC.h"
 #import "DSHTransport.h"
 #import "DSHAppGroupStore.h"
+#import <AVFoundation/AVFoundation.h>
 
 #if __has_include("DSHNativeApp-Swift.h")
 #import "DSHNativeApp-Swift.h"
@@ -45,9 +46,51 @@ didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
 @property (nonatomic, strong) UIWindow *window;
 @property (nonatomic, strong) NSTimer *progressTimer;
 @property (nonatomic, assign) NSInteger lastSeq;
+@property (nonatomic, strong) AVAudioPlayer *silencePlayer;
+@property (nonatomic, assign) BOOL audioKeepAlive;
 @end
 
 @implementation DSHSceneDelegate
+
+// 后台保活：Live Activity 的进度更新只能由 App 进程发起；手机操控时 App 会被
+// 切到后台，定时器一停灵动岛就不再更新。用「静音音频 + UIBackgroundModes:audio」
+// 让进程在后台继续轮询 /progress（只在有进度时播放，空闲即停，省电）。
+- (void)setAudioKeepAlive:(BOOL)on {
+    if (on == _audioKeepAlive) return;
+    _audioKeepAlive = on;
+    if (on) {
+        AVAudioSession *s = [AVAudioSession sharedInstance];
+        [s setCategory:AVAudioSessionCategoryPlayback
+           withOptions:AVAudioSessionCategoryOptionMixWithOthers error:nil];
+        [s setActive:YES error:nil];
+        if (self.silencePlayer == nil) {
+            // 1 秒 8kHz 8-bit 单声道静音 WAV（44 字节头 + 8000 字节 0x80）
+            unsigned int dataLen = 8000;
+            unsigned char hdr[44] = {0};
+            memcpy(hdr, "RIFF", 4);
+            unsigned int riffLen = 36 + dataLen; memcpy(hdr + 4, &riffLen, 4);
+            memcpy(hdr + 8, "WAVEfmt ", 8);
+            unsigned int fmtLen = 16; memcpy(hdr + 16, &fmtLen, 4);
+            unsigned short pcm = 1, ch = 1, align = 1, bps = 8;
+            unsigned int rate = 8000, byteRate = 8000;
+            memcpy(hdr + 20, &pcm, 2); memcpy(hdr + 22, &ch, 2);
+            memcpy(hdr + 24, &rate, 4); memcpy(hdr + 28, &byteRate, 4);
+            memcpy(hdr + 32, &align, 2); memcpy(hdr + 34, &bps, 2);
+            memcpy(hdr + 36, "data", 4); memcpy(hdr + 40, &dataLen, 4);
+            NSMutableData *wav = [NSMutableData dataWithBytes:hdr length:44];
+            unsigned char sil[8000]; memset(sil, 0x80, sizeof(sil));
+            [wav appendBytes:sil length:sizeof(sil)];
+            self.silencePlayer = [[AVAudioPlayer alloc] initWithData:wav error:nil];
+            self.silencePlayer.numberOfLoops = -1;
+            self.silencePlayer.volume = 0.0;
+        }
+        [self.silencePlayer play];
+    } else {
+        [self.silencePlayer stop];
+        [[AVAudioSession sharedInstance] setActive:NO
+            withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
+    }
+}
 
 - (void)scene:(UIScene *)scene
 willConnectToSession:(UISceneSession *)session
@@ -105,6 +148,7 @@ willConnectToSession:(UISceneSession *)session
 
         BOOL running = [state isEqualToString:@"running"] || [state isEqualToString:@"thinking"] || [state isEqualToString:@"paused"];
         dispatch_async(dispatch_get_main_queue(), ^{
+            [self setAudioKeepAlive:running];
 #ifdef DSH_HAS_SWIFT
             if (running) {
                 [[DSHLiveBridge shared] startOrUpdateWithTitle:@"DSH 手机操控" verb:verb detail:detail

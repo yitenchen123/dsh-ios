@@ -60,7 +60,7 @@ for s in "$HERE/DSHWebVC.m" "$HERE/DSHRootVC.m"; do
   [ -f "$s" ] && SRCS_ALL="$SRCS_ALL $s"
 done
 
-FRAMEWORKS="-framework UIKit -framework Foundation -framework WebKit -framework SafariServices -framework QuartzCore -framework CoreGraphics -framework UniformTypeIdentifiers"
+FRAMEWORKS="-framework UIKit -framework Foundation -framework WebKit -framework SafariServices -framework QuartzCore -framework CoreGraphics -framework UniformTypeIdentifiers -framework AVFoundation"
 
 echo "==> SDK: $SDK"
 # 判定 Linux：clang 默认 target 含 linux，或 -arch 不被接受。

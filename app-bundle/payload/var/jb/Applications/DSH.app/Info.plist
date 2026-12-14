@@ -159,5 +159,9 @@
 	<string>用于语音输入（SFSpeechRecognizer 录音）。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>用于把语音转成文字输入到 DSH。</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 </dict>
 </plist>
