@@ -84,6 +84,8 @@ if [ -n "$LDID" ]; then
 fi
 # +ios30：升级清理旧版注入 SpringBoard 的 HUD 药丸（挡视野）；进度改走原生 Live Activity。
 # 只删本包自己的两个文件，不碰其他插件；respring 后旧 dylib 从 SpringBoard 卸载。
+HUD_WAS=0
+if [ -f "$DYLDIR/dsh-ios-hud.dylib" ] || [ -f "$DYLDIR/dsh-ios-hud.plist" ]; then HUD_WAS=1; fi
 rm -f "$DYLDIR/dsh-ios-hud.dylib" "$DYLDIR/dsh-ios-hud.plist" 2>/dev/null || true
 
 # 日志在 jbroot 系统区，绝不 mkdir/chown $DSH_HOME/logs。
@@ -190,14 +192,15 @@ fi
 
 # +ios24.10：native DSH.app 反转为主入口（原生实时进度），显式注册它的图标，
 # 再让 SpringBoard 读取 Web Clip（兜底入口）。dsh-app-ctl register 会按 CFBundle
-# +ios30：注册 Gecko 引擎扩展（appex 通过 XPC 拉起，不注册会白屏）
-if [ -d "$APP/PlugIns/Reynard Helper.appex" ]; then
+# +ios30：注册 Gecko 引擎扩展 + Live Activity Widget 扩展（appex 通过 XPC 拉起，不注册会白屏/不出岛）
+for _APPEX in "$APP/PlugIns/Reynard Helper.appex" "$APP/PlugIns/DSHWidgetExtension.appex"; do
+    [ -d "$_APPEX" ] || continue
     if command -v pluginkit >/dev/null 2>&1; then
-        pluginkit -a "$APP/PlugIns/Reynard Helper.appex" 2>/dev/null || true
+        pluginkit -a "$_APPEX" 2>/dev/null || true
     elif [ -x "$JB/usr/bin/pluginkit" ]; then
-        "$JB/usr/bin/pluginkit" -a "$APP/PlugIns/Reynard Helper.appex" 2>/dev/null || true
+        "$JB/usr/bin/pluginkit" -a "$_APPEX" 2>/dev/null || true
     fi
-fi
+done
 chown -R 501:501 "$APP" 2>/dev/null || true
 
 # 找到 DSHNativeApp 并 uicache -p，这里直接调用它更稳；失败则退回手动 uicache -p。
@@ -220,4 +223,9 @@ echo "  灵动岛进度：由 App 原生 Live Activity 显示（不再注入 Spr
 echo "  旧版 HUD 插件已自动移除，respring 一次生效。"
 echo "  不再安装任何 Web Clip 书签，旧的书签入口升级时已自动清除。"
 echo "  若桌面仍是旧图标，请 respring 一次（SpringBoard 会缓存图标）。"
+# 从带 HUD 的旧版升级：已加载进 SpringBoard 的 HUD dylib 只有重启才卸载，自动 respring 一次
+if [ "$HUD_WAS" = "1" ]; then
+    echo "  检测到旧 HUD，正在重启 SpringBoard 以卸载药丸..."
+    killall -9 SpringBoard 2>/dev/null || "$JB/usr/bin/killall" -9 SpringBoard 2>/dev/null || true
+fi
 exit 0
