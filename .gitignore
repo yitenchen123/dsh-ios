@@ -27,3 +27,6 @@ __pycache__/
 gh_token
 .env.local
 .DS_Store
+
+# Gecko embed-kit（大体积，CI 自动下载；本地解压也不入库）
+app-bundle/gecko-kit/

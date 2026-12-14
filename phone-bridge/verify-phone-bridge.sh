@@ -134,10 +134,14 @@ const client = new Client({ name: 'dsh-ios-bridge-verify', version: '1.0.0' });
 await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)));
 const listed = await client.listTools();
 const names = listed.tools.map(t => t.name);
-for (const n of ['get_device_info','run_command','read_file','write_file','list_apps','launch_app','open_url','dsh_status','phone_bridge_status']) {
+for (const n of ['get_device_info','run_command','read_file','write_file','list_apps','dsh_status','phone_bridge_status']) {
   if (!names.includes(n)) throw new Error('缺 A 层工具: ' + n);
 }
-console.log('  [ OK ] initialize + tools/list 成功，A 层 9 个必备工具齐全');
+// +ios24.12.1 真人化：URL 直达工具必须不在清单里
+for (const n of ['launch_app','open_url','phone_intent']) {
+  if (names.includes(n)) throw new Error('真人化后不应有 URL 直达工具: ' + n);
+}
+console.log('  [ OK ] initialize + tools/list 成功，A 层必备工具齐全且无 URL 直达工具');
 // +ios24.9：恒定工具集 —— 上游上线也不把 B 层工具塞进清单，避免
 // 工具定义前缀变化让 DeepSeek 的 KV cache 从首个改动 token 起整段失效。
 if (names.includes('tap_screen') || names.includes('screenshot')) throw new Error('固定工具集不应动态合并上游 B 层工具');
@@ -330,7 +334,7 @@ for needle in 'const FIXED_TOOLS' 'FIXED_TOOL_NAMES' 'tools: FIXED_TOOLS' \
               '无法验证' 'ui_verdict' 'function runSerialized' \
               'function controlApply' 'publicControlState' \
               "admitted !== controlState.epoch" 'function handoffWait' '/control' \
-              "case 'phone_intent':" "case 'phone_collect':" \
+              "case 'phone_collect':" \
               "case 'phone_skill_save':" "case 'phone_skill_run':" \
               "case 'phone_handoff':" "case 'phone_native':" "case 'phone_batch':"; do
     grep -qF "$needle" "$BR/server.cjs" && ok "server.cjs 含 $needle" || bad "server.cjs 缺 $needle"
@@ -382,8 +386,12 @@ function need(c, m) { if (!c) throw new Error(m); }
   const l2 = JSON.parse((await mcp('tools/list', {})).body).result.tools;
   need(JSON.stringify(l1) === JSON.stringify(l2), 'tools/list 两次不一致（KV cache 会失效）');
   const names = new Set(l1.map(t => t.name));
-  for (const n of ['phone_screen','phone_intent','phone_collect','phone_skill_save','phone_skill_run','phone_handoff','phone_control','phone_native','phone_batch','phone_act','find_element']) {
+  for (const n of ['phone_screen','phone_collect','phone_skill_save','phone_skill_run','phone_handoff','phone_control','phone_native','phone_batch','phone_act','find_element']) {
     need(names.has(n), '固定工具集缺 ' + n);
+  }
+  // +ios24.12.1 真人化：URL 直达工具不应在固定集里
+  for (const n of ['phone_intent','open_url','launch_app']) {
+    need(!names.has(n), '真人化后不应有 URL 直达工具: ' + n);
   }
   need(!names.has('tap_screen'), '固定工具集不应动态包含 tap_screen');
   console.log('OK tools/list: 恒定 ' + l1.length + ' 个工具，新工具齐全，B 层不动态合并');

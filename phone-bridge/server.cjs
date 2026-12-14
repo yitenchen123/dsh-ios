@@ -103,7 +103,7 @@ let idleSince = Date.now();
  * HUD 药丸与 Web 面板共用同一份 verb，保证两端文案一致。 */
 const VERB_ACTIONS = {
     screen: '看屏幕', tap: '点按', type: '输入中', swipe: '滑动', key: '按键',
-    home: '回主屏', open: '打开', wait: '等待', settle: '等待界面', ocr: '识别',
+    home: '回主屏', open: '回主屏找图标', wait: '等待', settle: '等待界面', ocr: '识别',
     validate: '准备', done: '完成', tool_start: '调用工具', handoff: '等待确认',
     find_element: '查找元素', wait_text: '等待文字', collect: '收集列表',
     intent: '意图直达', skill: '技能重放', batch: '批量执行', stop: '已停止',
@@ -272,17 +272,19 @@ const LOCAL_TOOLS = [
     tool('write_file', 'Write a text file (max 2 MiB), creating parent directories.', { path: S('absolute file path'), content: S('text content'), append: B('append instead of overwrite') }, ['path', 'content']),
     tool('run_command', 'Run a shell command on the device with a timeout. Use for install/build/test loops.', { command: S('shell command'), cwd: S('optional working directory'), timeout_ms: N('optional timeout in ms') }, ['command']),
     tool('list_apps', 'List installed .app bundles under /var/jb/Applications and /Applications with bundle id / name.', { root: S('optional extra directory to scan') }),
-    tool('launch_app', 'Launch an app by bundle id or open a URL scheme (uiopen / open / launchctl).', { bundle_id: S('CFBundleIdentifier'), url: S('URL or scheme, used when bundle_id is empty') }),
-    tool('open_url', 'Open a URL / URL scheme on the device.', { url: S('e.g. bilibili:// or https://...') }, ['url']),
+    // +ios24.12.1 真人化：移除 launch_app / open_url / phone_intent 的 URL-scheme 直达。
+    // 打开 App 改为真人式：phone_act 用 home 回主屏 → screenshot/find 定位图标 → tap 坐标。
     tool('list_processes', 'List running processes (ps), optionally filtered.', { filter: S('optional grep filter') }),
     tool('get_syslog', 'Best-effort read of system log; returns a clear hint when no log tool is available.', { lines: N('max lines, default 200') }),
     tool('dsh_status', 'Report whether the DSH web service / daemon / this bridge are reachable.', { port: N('DSH web port, default 3080') }),
     tool('phone_bridge_status', 'Report this bridge: local tool count, upstream ios-mcp reachability and merged tool count.', {}),
     tool('phone_act',
-        'Run a batch of UI actions in ONE call (fewest model round trips), with live streamed progress, ' +
-        'then wait for the screen to settle and return COMPACT, incremental UI text. ' +
-        'Whole step list is pre-validated before any tap is sent. ' +
-        'Actions: tap, type, swipe, key, home, open, wait, ocr, find, wait_text, assert, screenshot. ' +
+        'Run a batch of real human-like UI actions in ONE call (fewest model round trips), with live ' +
+        'progress shown on the Dynamic Island, then wait for the screen to settle and return COMPACT, ' +
+        'incremental UI text. Whole step list is pre-validated before any tap is sent. ALL taps are real ' +
+        'IOHIDEvent injections — never URL schemes. To open an app: use home (back to Home Screen) then ' +
+        'find/screenshot to locate the icon by text, then tap its coordinates. ' +
+        'Actions: tap, type, swipe, key, home, open(=back to Home Screen), wait, ocr, find, wait_text, assert, screenshot. ' +
         'Prefer find + tap(x,y) / wait_text / assert to avoid extra screenshot round trips.',
         {
             steps: {
@@ -369,17 +371,9 @@ const LOCAL_TOOLS = [
         '读不到可比对的内容时明确说「无法验证」，绝不谎称界面没变。',
         { detail: B('附上元素坐标'), image: B('附带截图（可能受能力限制省略）'),
           clickable_only: B('只列可点元素，默认 false'), limit: N('最多列几行，默认 40') }),
-    tool('phone_intent',
-        '用系统意图把事务直接交给对应 App —— 能办就别点界面。' +
-        'kind: alarm | timer | calendar | dial | sms | mail | navigate | settings | clipboard | share | open。' +
-        '一次调用替代「打开 App → 逐步点按」整条链；启动回话只表示已投递，不表示事务办成。',
-        { kind: S('事务类型'),
-          hour: N('alarm: 时 0-23'), minute: N('alarm: 分 0-59'), seconds: N('timer: 秒数'),
-          title: S('calendar/mail/share: 标题'), begin: S('calendar: 开始'), end: S('calendar: 结束'),
-          number: S('dial/sms: 号码'), text: S('sms/mail/share/clipboard: 文本'),
-          destination: S('navigate: 目的地'), mode: S('navigate: drive/walk/transit'),
-          page: S('settings: 页面名'), url: S('open: URL 或 URL scheme'),
-          bundle_id: S('open: bundle id'), get: B('clipboard: 读取而不是写入') }, ['kind']),
+    // +ios24.12.1 真人化：移除 phone_intent（URL-scheme 直达）。
+    // 闹钟/日历/电话/导航/设置等一律走 phone_act 真人点按；剪贴板改走原生
+    // clipboard 工具（若上游提供）。打开 App = home → screenshot/find 定位图标 → tap。
     tool('phone_collect',
         '只读：自动滚动列表收集全部条目（按文字去重），读长列表只用这一次。' +
         '出现 until 文字即停，max_pages 限制翻页次数；比「截图 → 认列表 → 再滚」省掉整串往返。',
@@ -591,7 +585,10 @@ async function runStep(s) {
             r = await nativeOk('press_home', {});
             break;
         case 'open':
-            r = await nativeOk('launch_app', { bundle_id: String(s.bundle_id || '') });
+            // +ios24.12.1 真人化：不再用 launch_app / URL scheme 直达。
+            // 「打开 App」改为真人第一步——回主屏；随后用 screenshot/find
+            // 定位图标、再 tap 坐标。单步 open 只负责「回到主屏待找图标」。
+            r = await nativeOk('press_home', {});
             break;
         case 'wait':
             await sleep(Math.min(Number(s.ms) || 300, 10000));
@@ -862,39 +859,14 @@ async function phoneScreen(a) {
         { tool: 'phone_screen', action: 'screen' });
     return textResult(out);
 }
-const INTENT_KINDS = new Set(['alarm', 'timer', 'calendar', 'dial', 'sms', 'mail',
-    'navigate', 'settings', 'clipboard', 'share', 'open']);
-async function phoneIntent(a) {
-    const kind = String((a && a.kind) || '').toLowerCase();
-    if (!INTENT_KINDS.has(kind)) return err('unknown intent kind: ' + kind);
-    const q = (s) => encodeURIComponent(String(s === undefined ? '' : s));
-    let url = '';
-    switch (kind) {
-        case 'alarm': url = 'clock-alarm://'; break;
-        case 'timer': url = 'clock-timer://'; break;
-        case 'calendar': url = 'calshow://' + (a.begin ? q(a.begin) : ''); break;
-        case 'dial': url = 'tel:' + q(a.number); break;
-        case 'sms': url = 'sms:' + q(a.number) + (a.text ? '&body=' + q(a.text) : ''); break;
-        case 'mail': url = 'mailto:' + q(a.number || '') + '?subject=' + q(a.title) + '&body=' + q(a.text); break;
-        case 'navigate': url = 'http://maps.apple.com/?q=' + q(a.destination) + (a.mode ? '&dirflg=' + q(a.mode) : ''); break;
-        case 'settings': url = 'App-Prefs:root=' + q(a.page || 'General'); break;
-        case 'share': url = 'sharetext://' + q(a.text || a.title); break;
-        case 'open': url = String(a.url || a.bundle_id || ''); break;
-        case 'clipboard': {
-            const t = a.get ? 'get_clipboard' : 'set_clipboard';
-            const r = await upstreamCall(t, a.get ? {} : { text: String(a.text || '') });
-            hudPublish('done', '剪贴板 ' + (a.get ? '读取' : '写入'), { tool: 'phone_intent', action: t });
-            return r;
-        }
-    }
-    if (!url) return err('could not build URL for ' + kind);
-    const r = await callLocal('open_url', { url });
-    let launched = {};
-    try { launched = JSON.parse((r.content && r.content[0] && r.content[0].text) || '{}'); } catch (_) {}
-    hudPublish(r.isError ? 'error' : 'done', '意图直达：' + kind,
-        { tool: 'phone_intent', action: kind, ok: !r.isError });
-    return textResult({ ok: !r.isError, kind, url, launched,
-        note: '已投递系统意图；后续界面与确认由目标 App 决定，不代表事务已完成。' });
+// +ios24.12.1 真人化：URL-scheme 直达（phone_intent / open_url / launch_app）
+// 已整体移除。保留此桩只为兼容旧会话里残留的调用，一律拒绝并指向真人路径，
+// 绝不真正构造/打开任何 scheme。
+async function phoneIntent(_a) {
+    return textResult({ ok: false, removed: true,
+        reason: 'URL-scheme 直达已移除（真人化）。请用 phone_act 真人点按：' +
+                'home 回主屏 → screenshot/find 定位图标 → tap 坐标；' +
+                '闹钟/日历/电话/导航/设置同理逐步点按。' }, true);
 }
 async function screenSize() {
     const si = await nativeOk('get_screen_info', {});
@@ -943,9 +915,9 @@ async function phoneCollect(a) {
         { tool: 'phone_collect', action: 'collect', ok: true });
     return textResult({ ok: true, count: items.length, pages, stopped: stopped || 'max_pages', items });
 }
-const BATCHABLE = new Set(['find_element', 'wait_for_text', 'phone_screen', 'phone_intent',
+const BATCHABLE = new Set(['find_element', 'wait_for_text', 'phone_screen',
     'phone_collect', 'progress_status', 'wait_for_change', 'phone_skill_run',
-    'phone_control', 'phone_skill_list']);
+    'phone_control', 'phone_skill_list']);  // +ios24.12.1 真人化：移除 phone_intent
 async function phoneBatch(a) {
     const items = Array.isArray(a.items) ? a.items.slice(0, 20) : [];
     if (!items.length) return err('items must be a non-empty array of {tool,args}');
@@ -1371,26 +1343,13 @@ async function callLocal(name, args) {
         }
         case 'list_apps':
             return textResult({ count: (await listApps(a.root)).length, apps: await listApps(a.root) });
+        // +ios24.12.1 真人化：移除 launch_app / open_url 的 uiopen/open/launchctl 直达。
+        // 保留 case 只为兼容旧会话残留调用，一律拒绝并指向真人式 phone_act 路径。
         case 'launch_app':
-        case 'open_url': {
-            const target = name === 'open_url' ? String(a.url || '') : (String(a.bundle_id || '') || String(a.url || ''));
-            if (!target) return err('provide bundle_id or url');
-            const q = "'" + target.replace(/'/g, "'\\''") + "'";
-            const attempts = [
-                'uiopen ' + q,
-                'open ' + q,
-                'launchctl open ' + q,
-                JB + '/usr/bin/uiopen ' + q,
-                JB + '/usr/bin/open ' + q
-            ];
-            const tried = [];
-            for (const c of attempts) {
-                const r = await sh(c, { timeout: 15000 });
-                tried.push({ cmd: c, exit_code: r.code, stderr: r.stderr.slice(0, 200) });
-                if (r.code === 0) return textResult({ launched: target, via: c, tried });
-            }
-            return err('could not launch/open; uiopen/open/launchctl unavailable. tried=' + JSON.stringify(tried));
-        }
+        case 'open_url':
+            return textResult({ ok: false, removed: true,
+                reason: 'URL-scheme / bundle 直达已移除（真人化）。请用 phone_act：' +
+                        'home 回主屏 → screenshot/find 定位图标 → tap 坐标。' }, true);
         case 'list_processes': {
             const f = String(a.filter || '').replace(/[^a-zA-Z0-9_. -]/g, '');
             const r = await sh('ps aux' + (f ? ' | grep -F ' + "'" + f + "'" + ' | grep -v grep' : ''), { timeout: 20000 });
@@ -1599,11 +1558,15 @@ async function dispatch(msg, res) {
                 capabilities: { tools: { listChanged: false } },
                 serverInfo: { name: 'dsh-ios-phone-bridge', version: '2.0.0' },
                 instructions: 'iOS 手机操控工具链（工具集固定，不随权限/上游在线状态变化）。' +
-                    '按效率从高到低选工具：① phone_intent 能用系统意图直达就别点界面（闹钟/日程/电话/导航/设置）；' +
-                    '② phone_skill_run 重放已保存技能；③ phone_act 一次提交整批动作，find/wait_text/assert 在设备端闭环；' +
-                    '④ phone_screen 读屏只回变化的行，[编号] 只在本屏有效，动作返回的新屏幕自己说话，不要额外截图复核；' +
-                    '⑤ phone_collect 读长列表只用一次；⑥ 登录/验证码/支付等用 phone_handoff 交还用户，不要空转重试。' +
-                    '确需原生层单个工具时用 phone_native{tool,args}；进度与暂停/停止见 /events 与 /control。'
+                    '【真人化纪律】像真人一样玩手机：所有操作走真实 HID 触控（IOHIDEvent），' +
+                    '禁止任何 URL-scheme / bundle-id 直达（无 phone_intent / open_url / launch_app）。' +
+                    '打开 App = phone_act 里 home 回主屏 → screenshot/find 定位图标文字 → tap 坐标；' +
+                    '闹钟/日历/电话/导航/设置同理逐步点按，不抄近路。' +
+                    '按效率从高到低选工具：① phone_skill_run 重放已保存技能；' +
+                    '② phone_act 一次提交整批动作，find/wait_text/assert 在设备端闭环；' +
+                    '③ phone_screen 读屏只回变化的行，[编号] 只在本屏有效，动作返回的新屏幕自己说话，不要额外截图复核；' +
+                    '④ phone_collect 读长列表只用一次；⑤ 登录/验证码/支付等用 phone_handoff 交还用户，不要空转重试。' +
+                    '确需原生层单个工具时用 phone_native{tool,args}；进度只在灵动岛，暂停/停止见 /control。'
             });
         case 'ping':
             return reply(res, msg.id, {});
@@ -1649,7 +1612,7 @@ async function dispatch(msg, res) {
                             'Check dsh-phone-bridge-ctl status; it reports upstream online + tool count'
                         ],
                         fixed_toolset_note: 'The tool list is intentionally FIXED (KV-cache friendly). Use phone_native{tool,args} for native tools; an offline upstream never changes the list.',
-                        local_alternatives: ['phone_screen', 'phone_act', 'find_element', 'phone_intent', 'run_command', 'list_apps', 'open_url']
+                        local_alternatives: ['phone_screen', 'phone_act', 'find_element', 'run_command', 'list_apps']  // +ios24.12.1 真人化：移除 phone_intent / open_url
                     }, true));
                 }
                 return reply(res, msg.id, out);

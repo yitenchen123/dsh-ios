@@ -5,6 +5,7 @@
  */
 #import "DSHSettingsVC.h"
 #import <SafariServices/SafariServices.h>
+#import "DSHGecko.h"
 
 // 端口/token 运行时从 daemon 状态文件读（动态端口避开 3080 冲突）；
 // 读不到回退到编译期常量，绝不因为状态文件缺失而打不开网页。
@@ -36,7 +37,7 @@ static NSString *const kBridge = @"http://127.0.0.1:8091";
             @{ @"t": @"桥状态", @"s": @"实时进度与控制链路", @"a": @"status" },
         ]},
         @{ @"title": @"关于", @"rows": @[
-            @{ @"t": @"DeepSeek Harness", @"s": @"0.2.2-rc.3 · iPhoneOS arm64", @"a": @"about" },
+            @{ @"t": @"DeepSeek Harness", @"s": @"0.3.0-rc.2 · iPhoneOS arm64", @"a": @"about" },
         ]},
     ];
 }
@@ -73,6 +74,14 @@ static NSString *const kBridge = @"http://127.0.0.1:8091";
         token = [token stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         if (!token.length) token = kDefaultToken;
         NSString *webURL = [NSString stringWithFormat:@"http://127.0.0.1:%@/?token=%@", port, token];
+        // 内嵌 Gecko 优先（rootless 手签 App 的 WKWebView 起不来 WebContent，
+        // SFSafariViewController 会跳出 App）；Gecko 不可用时才落 Safari。
+        UIViewController *gecko = [DSHGecko makeKeyboardWrappedViewControllerWithURL:webURL];
+        if (gecko != nil) {
+            gecko.modalPresentationStyle = UIModalPresentationFullScreen;
+            [self presentViewController:gecko animated:YES completion:nil];
+            return;
+        }
         SFSafariViewController *sf = [[SFSafariViewController alloc]
             initWithURL:[NSURL URLWithString:webURL]];
         sf.delegate = self;

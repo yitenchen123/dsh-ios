@@ -54,8 +54,8 @@ chmod 644 "$APP/Info.plist" "$APP/entitlements.plist" "$APP"/*.png \
 for f in "$JB/Library/LaunchDaemons/dev.airdevs.dsh.plist" \
          "$JB/Library/LaunchDaemons/dev.airdevs.dsh.phone-bridge.plist" \
          "$JB/Library/LaunchAgents/dev.airdevs.dsh.agent.plist" \
-         "$DYL" "$DYLDIR/dsh-ios-hud.dylib" \
-         "$DYLDIR/dsh-ios-control.plist" "$DYLDIR/dsh-ios-hud.plist" \
+         "$DYL" \
+         "$DYLDIR/dsh-ios-control.plist" \
          "$HELPER" "$JB/usr/bin/mcp-logreader"; do
   [ -f "$f" ] && chown 0:0 "$f" 2>/dev/null || true
 done
@@ -65,8 +65,26 @@ if [ -n "$LDID" ]; then
   [ -f "$ENT" ] && "$LDID" -S"$ENT" "$APP/DSHNativeApp" 2>/dev/null || true
   [ -f "$ENT" ] && "$LDID" -S"$ENT" "$APP/DSHLauncher" 2>/dev/null || true
   [ -f "$DYL" ] && "$LDID" -S "$DYL" 2>/dev/null || true
-  [ -f "$DYLDIR/dsh-ios-hud.dylib" ] && "$LDID" -S "$DYLDIR/dsh-ios-hud.dylib" 2>/dev/null || true
+  # +ios30：内嵌 Gecko 的每个 Mach-O 都要单独签，否则 dlopen / appex 启动被拒
+  if [ -d "$APP/Frameworks" ]; then
+    GFOUND=$(find "$APP/Frameworks" -type f \( -name "*.dylib" -o -name "XUL" -o -name "GeckoShell" -o -name "GeckoView" \) 2>/dev/null)
+    for _g in $GFOUND; do
+      [ -f "$ENT" ] && "$LDID" -S"$ENT" "$_g" 2>/dev/null || true
+    done
+    GX="$APP/PlugIns/Reynard Helper.appex/Reynard Helper"
+    if [ -f "$GX" ]; then
+      GEN="$D/gecko-appex.entitlements"; [ -f "$GEN" ] || GEN="$ENT"
+      "$LDID" -S"$GEN" "$GX" 2>/dev/null || true
+    fi
+    if [ -f "$APP/jb_ptrace_jit" ]; then
+      JEN="$D/gecko-jit.entitlements"
+      [ -f "$JEN" ] && "$LDID" -S"$JEN" "$APP/jb_ptrace_jit" 2>/dev/null || true
+    fi
+  fi
 fi
+# +ios30：升级清理旧版注入 SpringBoard 的 HUD 药丸（挡视野）；进度改走原生 Live Activity。
+# 只删本包自己的两个文件，不碰其他插件；respring 后旧 dylib 从 SpringBoard 卸载。
+rm -f "$DYLDIR/dsh-ios-hud.dylib" "$DYLDIR/dsh-ios-hud.plist" 2>/dev/null || true
 
 # 日志在 jbroot 系统区，绝不 mkdir/chown $DSH_HOME/logs。
 mkdir -p "$LOGDIR" 2>/dev/null || true
@@ -172,6 +190,16 @@ fi
 
 # +ios24.10：native DSH.app 反转为主入口（原生实时进度），显式注册它的图标，
 # 再让 SpringBoard 读取 Web Clip（兜底入口）。dsh-app-ctl register 会按 CFBundle
+# +ios30：注册 Gecko 引擎扩展（appex 通过 XPC 拉起，不注册会白屏）
+if [ -d "$APP/PlugIns/Reynard Helper.appex" ]; then
+    if command -v pluginkit >/dev/null 2>&1; then
+        pluginkit -a "$APP/PlugIns/Reynard Helper.appex" 2>/dev/null || true
+    elif [ -x "$JB/usr/bin/pluginkit" ]; then
+        "$JB/usr/bin/pluginkit" -a "$APP/PlugIns/Reynard Helper.appex" 2>/dev/null || true
+    fi
+fi
+chown -R 501:501 "$APP" 2>/dev/null || true
+
 # 找到 DSHNativeApp 并 uicache -p，这里直接调用它更稳；失败则退回手动 uicache -p。
 [ -x "$CTL" ] && "$CTL" register >/dev/null 2>&1 || true
 for U in "$JB/usr/bin/uicache" "$JB/bin/uicache" /usr/bin/uicache; do
@@ -182,26 +210,14 @@ for U in "$JB/usr/bin/uicache" "$JB/bin/uicache" /usr/bin/uicache; do
     fi
 done
 
-# --- 5) +ios24.8：给 HUD 状态目录正确的属主 -------------------------------
-# server.cjs 的 writeHud() 会 mkdir -p /var/mobile/Library/DSH，但 bridge
-# daemon 以 root 启动时该目录属主是 0:0 / mode 755，SpringBoard 里的 HUD
-# dylib 以 mobile(501) 身份写不进 hud.ack.json —— 表现为「HUD 完全不可见，
-# 连诊断依据都没有」。这里把目录属主固定给 mobile，并删掉旧 ack，让新 dylib
-# respring 后首次加载重新写回。此目录只放本包运行时状态（hud.json /
-# hud.ack.json），不是 $DSH_HOME，绝不触碰用户对话 / 工作区 / 插件。
-HUDSTATE="${DSH_HUD_STATE_DIR:-/var/mobile/Library/DSH}"
-mkdir -p "$HUDSTATE" 2>/dev/null || true
-chown 501:501 "$HUDSTATE" 2>/dev/null || true
-chmod 755 "$HUDSTATE" 2>/dev/null || true
-rm -f "$HUDSTATE/hud.ack.json" 2>/dev/null || true
 
-echo "DeepSeek Harness 单包：DSH 0.2.2-rc.3 + 原生 App（全屏 Web UI）已就绪。"
+echo "DeepSeek Harness 单包：DSH 0.3.0-rc.2 + 原生 App（内嵌 Gecko Web UI）已就绪。"
 echo "  +ios24.11：桌面只有随 deb 安装的原生 App —— 打开即全屏加载 DSH 官方 Web UI，"
 echo "  观感与官方桌面端一致（无浏览器控件）；原生层若起不来会自动退回系统浏览器，绝不白屏。"
 echo "  网页工作台 / 工作区 / 会话 / 插件全部保留；端口动态分配（3080 冲突自动递增），"
 echo "  不占端口时不改变任何行为；从 App 或终端启动 dsh 都走同一引擎。"
-echo "  灵动岛进度：SpringBoard 药丸显示人话动作，需 respring 一次让 HUD 注入生效；"
-echo "  看不到时终端跑 dsh-phone-bridge-ctl hud 做完整诊断。"
+echo "  灵动岛进度：由 App 原生 Live Activity 显示（不再注入 SpringBoard，不再挡视野）；"
+echo "  旧版 HUD 插件已自动移除，respring 一次生效。"
 echo "  不再安装任何 Web Clip 书签，旧的书签入口升级时已自动清除。"
 echo "  若桌面仍是旧图标，请 respring 一次（SpringBoard 会缓存图标）。"
 exit 0

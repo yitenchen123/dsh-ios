@@ -2,13 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- rootless 越狱 app 必需：让 SpringBoard 以「平台应用」启动 /var/jb 下的 .app。
-	     这是 ldid 伪签（ad-hoc），不需要 Apple 开发者证书。 -->
 	<key>platform-application</key>
 	<true/>
-	<!-- 不进 App container：DSH_HOME 在 /var/jb 下，app 还要读 daemon 日志拿 token。
-	     SFSafariViewController 的页面跑在系统 SafariViewService 里，不依赖本进程
-	     的 WebKit 容器，所以 no-container 不会影响页面加载。 -->
 	<key>com.apple.private.security.no-sandbox</key>
 	<true/>
 	<key>com.apple.private.security.no-container</key>
@@ -26,9 +21,6 @@
 	</array>
 	<key>com.apple.private.skip-library-validation</key>
 	<true/>
-	<!-- +ios24.11 全屏 WKWebView：WebContent 是独立 XPC 进程，即使宿主 no-container，
-	     它也需要自己的网络权限才能启动并联到 127.0.0.1。缺 network.client 会让
-	     WebContent 起不来/白屏（越狱 App Sileo 系标准配置同样带这两项）。 -->
 	<key>com.apple.security.network.client</key>
 	<true/>
 	<key>com.apple.security.network.server</key>
@@ -39,5 +31,9 @@
 	<true/>
 	<key>get-task-allow</key>
 	<true/>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.dev.airdevs.dsh</string>
+	</array>
 </dict>
 </plist>

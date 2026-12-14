@@ -171,14 +171,14 @@ node --check "$SP" >/dev/null 2>&1 && ok "session-persistence-jsonl 语法" || b
 node --check "$DP" >/dev/null 2>&1 && ok "directory-picker-auto 语法" || bad "directory-picker-auto 语法"
 
 sec "3c) 桌面入口（Web Clip 有 Title；+ios24.10 起 native APP 反转为主入口）"
-case "$VTAG" in ios24.*) NC=8 ;; *) NC=5 ;; esac
+case "$VTAG" in ios24.*|ios25) NC=8 ;; *) NC=5 ;; esac
 python3 - "$WCPLIST" "$APP/Info.plist" "$D/dsh-extras-postinst.sh" "$VTAG" <<'PY'
 import plistlib, sys
 wc = plistlib.load(open(sys.argv[1], 'rb'))
 app = plistlib.load(open(sys.argv[2], 'rb'))
 ex = open(sys.argv[3], encoding='utf-8').read()
 tag = sys.argv[4]
-native_primary = (tag in ('ios24.10', 'ios24.11', 'ios24.12'))
+native_primary = (tag in ('ios24.10', 'ios24.11', 'ios24.12', 'ios24.12.1', 'ios25'))
 checks = [
  ('Web Clip 有 Title（桌面图标不再叫 Untitled）', bool(wc.get('Title'))),
  ('Web Clip Title 为 DeepSeek Harness', wc.get('Title') == 'DeepSeek Harness'),
@@ -197,8 +197,8 @@ else:
      ('extras 不再 register 半屏 APP 图标', 'register' not in ex or all(
          l.strip().startswith('#') for l in ex.splitlines() if 'register' in l)),
     ]
-if tag.startswith('ios24.'):
-    # +ios24.1 起升级路径改为强制换进程；首版 +ios24 / +ios18 用 enable。
+if tag.startswith('ios24.') or tag == 'ios25':
+    # +ios24.1 起（含 +ios25）升级路径改为强制换进程；首版 +ios24 / +ios18 用 enable。
     checks += [
      ('extras 强制 bootout 旧 daemon（升级不再留随机 token 进程）', 'bootout' in ex),
      ('extras 强制 kickstart -k 换上新引擎树', 'kickstart -k' in ex),
@@ -218,7 +218,7 @@ R=$?; [ "$R" -eq 0 ] && PASS=$((PASS+NC)) || FAIL=$((FAIL+1))
 # 删除，nowasm 档 rc=9；doctor 硬编码 +ios15/Node22 大小造成 12 个误报 FAIL。
 # 只有 +ios24 档才打这套运行时补丁，+ios18 不做要求（保持原产物可复现）。
 case "$VTAG" in
-  ios24*)
+  ios24*|ios25)
     sec "3d) Node 24 运行时补丁（零 JIT 全链路 + 版本感知 doctor）"
     python3 - "$X" "$TOKEN" <<'PY'
 import os, sys, plistlib
@@ -385,21 +385,18 @@ else
     tail -40 "$TMP/vndt.log" >&2
 fi
 
-sec "7b) +ios24.8 实时进度（Web UI 主通道 / SSE / 效率工具 / HUD 注入）"
+sec "7b) 实时进度（+ios24.12.1：进度唯一出口=灵动岛 / SSE 事件流保留 / HUD 新二进制）"
 # 独立核验：从 deb 解包结果直接查，不复用 build-one-package.sh 的任何结论。
-# 用户真机症状是「实时进度完全没有 / HUD 完全不可见」，所以这里除了查
-# 面板与事件流，还必须确认打进包的 HUD 是【重编后的新二进制】。
+# 用户要求「不要在 DSH 内加进度 HUD，进度只上灵动岛」：因此 Web UI 内嵌
+# 进度面板必须【不存在】；灵动岛 SpringBoard HUD 必须【存在且为新二进制】。
 PBDIR="$X/var/jb/usr/lib/dsh-phone-bridge"
 LP="$FRONT/assets/dsh-ios-live-progress.js"
 if [ -f "$LP" ]; then
-    ok "进度面板脚本已打包"
-    node --check "$LP" >/dev/null 2>&1 && ok "进度面板语法通过" || bad "进度面板语法错误"
-    for needle in '127.0.0.1:8091' '/events' '/progress' 'EventSource' 'MutationObserver'; do
-        grep -qF "$needle" "$LP" && ok "面板含 $needle" || bad "面板缺 $needle"
-    done
-else bad "deb 缺进度面板脚本（实时进度主通道没了）"; fi
-grep -qF 'dsh-ios-live-progress.js' "$FRONT/index.html" \
-    && ok "index.html 已注入进度面板" || bad "index.html 未注入进度面板"
+    bad "DSH Web UI 内仍有进度面板脚本（违反「进度只上灵动岛」）"
+else ok "DSH Web UI 内无进度面板脚本（进度只上灵动岛）"; fi
+if grep -qF 'dsh-ios-live-progress.js' "$FRONT/index.html" 2>/dev/null; then
+    bad "index.html 仍引用进度面板（违反「进度只上灵动岛」）"
+else ok "index.html 未注入进度面板"; fi
 SRV="$PBDIR/server.cjs"
 if [ -f "$SRV" ]; then
     ok "bridge server.cjs 已打包"
@@ -455,22 +452,24 @@ for needle in 'function runSerialized' 'function controlApply' 'publicControlSta
               'function skillRun'; do
     grep -qF "$needle" "$SRV" && ok "串行/控制含 $needle" || bad "串行/控制缺 $needle"
 done
-# 4) 省链路新工具都已接进分发
-for needle in "case 'phone_screen':" "case 'phone_intent':" "case 'phone_collect':" \
+# 4) 省链路新工具都已接进分发（+ios24.12.1 真人化：不含 phone_intent）
+for needle in "case 'phone_screen':" "case 'phone_collect':" \
               "case 'phone_skill_save':" "case 'phone_skill_run':" \
               "case 'phone_skill_list':" "case 'phone_handoff':" \
               "case 'phone_control':" "case 'phone_native':" "case 'phone_batch':"; do
     grep -qF "$needle" "$SRV" && ok "工具分发含 $needle" || bad "工具分发缺 $needle"
 done
-# 5) 进度面板可交互（暂停/继续/停止/插话/handoff 确认卡）
-for needle in 'sendControl' "BRIDGE + '/control'" 'handoffBox' 'interjectInput' \
-              "case 'paused'" 'snap.control' 'EventSource'; do
-    grep -qF "$needle" "$LP" && ok "面板交互含 $needle" || bad "面板交互缺 $needle"
-done
-node --check "$SRV" >/dev/null 2>&1 && ok "+ios24.9 bridge 语法通过" || bad "+ios24.9 bridge 语法错误"
-node --check "$LP" >/dev/null 2>&1 && ok "+ios24.9 面板语法通过" || bad "+ios24.9 面板语法错误"
+# 4b) +ios24.12.1 真人化：URL 直达工具定义已移除，提示词改为真人式
+if grep -qF "tool('phone_intent'" "$SRV" || grep -qF "tool('open_url'" "$SRV" || grep -qF "tool('launch_app'" "$SRV"; then
+    bad "bridge 仍定义 URL 直达工具（违反真人化）"
+else ok "bridge 无 URL 直达工具定义（真人化）"; fi
+grep -qF '真人化纪律' "$SRV" && ok "提示词含真人化纪律" || bad "提示词缺真人化纪律"
+# 5) 进度面板已从 DSH Web UI 移除（进度只上灵动岛）；事件流 /control 仍在 bridge
+grep -qF "url === '/control'" "$SRV" && ok "bridge 保留 /control 控制端点" || bad "bridge 缺 /control"
+grep -qF "url === '/events'" "$SRV" && ok "bridge 保留 /events 事件流" || bad "bridge 缺 /events"
+node --check "$SRV" >/dev/null 2>&1 && ok "bridge 语法通过" || bad "bridge 语法错误"
 
-if [ "$VTAG" = "ios24.10" ] || [ "$VTAG" = "ios24.11" ] || [ "$VTAG" = "ios24.12" ]; then
+if [ "$VTAG" = "ios24.10" ] || [ "$VTAG" = "ios24.11" ] || [ "$VTAG" = "ios24.12" ] || [ "$VTAG" = "ios24.12.1" ]; then
   sec "7d) 原生 App 主入口 + 灵动岛药丸形态（+ios24.10 起，24.11/24.12 保留）"
   NA="$APP/DSHNativeApp"
   [ -f "$NA" ] && ok "原生 App DSHNativeApp 已打包" || bad "缺原生 App DSHNativeApp"
@@ -505,7 +504,7 @@ PY
   done
 fi
 
-if [ "$VTAG" = "ios24.11" ] || [ "$VTAG" = "ios24.12" ]; then
+if [ "$VTAG" = "ios24.11" ] || [ "$VTAG" = "ios24.12" ] || [ "$VTAG" = "ios24.12.1" ]; then
   sec "7e) +ios24.11 全屏 WebView 主界面 + 动态端口 + 无书签（24.12 保留）"
   NU="$HERE/../app-bundle/native-ui"
   # 主界面改成全屏 WKWebView，带 SFSafari 降级兜底 + WebKit framework + 网络 entitlement
@@ -544,14 +543,28 @@ PY
   ' "$D/port-probe.cjs" && PASS=$((PASS+1)) || FAIL=$((FAIL+1))
 fi
 
-if [ "$VTAG" = "ios24.12" ]; then
+if [ "$VTAG" = "ios24.12" ] || [ "$VTAG" = "ios24.12.1" ]; then
   sec "7f) +ios24.12 App 主动启动 + 终端复用实例打印链接"
   NU="$HERE/../app-bundle/native-ui"
-  # App 启动引导：setuid helper + posix_spawn + 后台队列不卡主线程
-  for needle in 'dsh-app-helper' 'posix_spawn' 'ensureDaemonThenLoad' 'waitpid' 'environ'; do
-    grep -qF "$needle" "$NU/DSHWebVC.m" && ok "App 主动启动含 $needle" || bad "App 主动启动缺 $needle"
-  done
-  grep -qF 'dispatch_get_global_queue' "$NU/DSHWebVC.m" && ok "App 启动引导在后台队列（不卡 UI）" || bad "App 启动引导阻塞主线程"
+  if [ "$VTAG" = "ios24.12.1" ]; then
+    # +ios24.12.1 闪退修复：保留 setuid helper 主动拉起，但改为后台异步
+    # （不 waitpid），targetURL 提前同步赋值，degrade 加 nil 防御。
+    for needle in 'dsh-app-helper' 'posix_spawn' 'ensureDaemonInBackground' 'environ' \
+                  'self.targetURL = [self buildURL]' 'degradeToSafari' 'presentSafariWithURL'; do
+      grep -qF "$needle" "$NU/DSHWebVC.m" && ok "闪退修复版含 $needle" || bad "闪退修复版缺 $needle"
+    done
+    grep -qF 'waitpid(' "$NU/DSHWebVC.m" && bad "仍有阻塞式 waitpid 调用（闪退根因）" || ok "已移除阻塞式 waitpid 调用"
+    grep -qF 'self.targetURL ?: [self buildURL]' "$NU/DSHWebVC.m" \
+      && ok "degrade 有 targetURL fallback（防 initWithURL:nil）" || bad "degrade 缺 nil fallback"
+    grep -qF '- (void)buildCapsule' "$NU/DSHWebVC.m" && bad "DSH 内仍有进度胶囊方法" || ok "DSH 内无进度胶囊（进度只上灵动岛）"
+    grep -qF 'dispatch_get_global_queue' "$NU/DSHWebVC.m" && ok "App 启动引导在后台队列（不卡 UI）" || bad "App 启动引导阻塞主线程"
+  else
+    # 旧 24.12 断言行（历史档保留）
+    for needle in 'dsh-app-helper' 'posix_spawn' 'ensureDaemonThenLoad' 'waitpid' 'environ'; do
+      grep -qF "$needle" "$NU/DSHWebVC.m" && ok "App 主动启动含 $needle" || bad "App 主动启动缺 $needle"
+    done
+    grep -qF 'dispatch_get_global_queue' "$NU/DSHWebVC.m" && ok "App 启动引导在后台队列（不卡 UI）" || bad "App 启动引导阻塞主线程"
+  fi
   # setuid helper 随包且 4755（能提权执行 ensure）
   [ -f "$X/var/jb/usr/bin/dsh-app-helper" ] && ok "setuid helper 随包下发" || bad "缺 dsh-app-helper"
   if dpkg-deb -c "$DEB" 2>/dev/null | grep 'usr/bin/dsh-app-helper' | grep -q 'rws'; then
@@ -581,6 +594,45 @@ if [ "$VTAG" = "ios24.12" ]; then
       req.on("error",()=>{s.close();process.exit(1)});
     });
   ' >/dev/null 2>&1 && { echo "  [ OK ] 终端复用探活黑盒（303 命中）"; PASS=$((PASS+1)); } || FAIL=$((FAIL+1))
+fi
+
+if [ "$VTAG" = "ios25" ]; then
+  sec "7g) +ios25 原生对话界面（1:1 复刻 DSH Web UI）+ 导入 + Live Activity"
+  NU="$HERE/../app-bundle/native-ui"
+  # 根控制器 = 原生会话列表（不再是 WKWebView）
+  grep -qF 'DSHSessionListVC' "$NU/DSHAppDelegate.m" && ok "根控制器 = DSHSessionListVC 原生会话列表" || bad "根控制器非原生会话列表"
+  grep -qF '[[DSHWebVC alloc] init]' "$NU/DSHAppDelegate.m" && bad "仍用 WKWebView 主界面" || ok "主界面已脱离 WKWebView"
+  # 原生网络层：握手 / 一元 RPC / WS 流 / 会话领域
+  for needle in 'DSHRpcClient' 'DSHStreamClient' 'DSHSessionStore' 'client-request' \
+                'interactions=answer' 'remote.mux' 'session/list' 'session/page' \
+                'session/prompt' 'session/follow'; do
+    grep -qrF "$needle" "$NU" && ok "原生 RPC 链含 $needle" || bad "原生 RPC 链缺 $needle"
+  done
+  # 导入入口：官方 Modal 位置 + 上传路由 + NDJSON
+  grep -qF 'deepseek-chat-import/archive' "$NU/DSHImportVC.m" && ok "导入 VC 含上传路由" || bad "导入 VC 缺上传路由"
+  grep -qF '导入 DeepSeek 会话' "$NU/DSHImportVC.m" && ok "导入 Modal 文案就位" || bad "导入 Modal 文案缺失"
+  grep -qrF 'importSessions' "$NU/DSHSessionListVC.m" && ok "新会话行右侧导入入口就位" || bad "缺导入入口"
+  grep -qF 'deepseek-chat-import' "$D/node_modules/@deepseek-ai/dsh-web-app/cordis.patch.yml" \
+    && ok "构建期已启用导入插件（cordis.patch.yml）" || bad "导入插件未在构建期启用"
+  # 官方 Web UI 复刻组件：思考/工具/审批/计划/子智能体
+  for needle in '思考' '工具' '等待审批' '计划' '子智能体'; do
+    grep -qF "$needle" "$NU/DSHCellFactory.m" && ok "消息组件含 $needle" || bad "消息组件缺 $needle"
+  done
+  # Live Activity 数据桥（App Group 快照 + OC/Swift 桥）
+  grep -qF 'writeSnapshot' "$NU/DSHAppGroupStore.m" && ok "App Group 快照桥就位" || bad "缺 App Group 快照桥"
+  grep -qF 'DSHLiveBridge' "$NU/DSHAppDelegate.m" && ok "AppDelegate 接入 Live Activity 桥" || bad "未接入 Live Activity"
+  [ -f "$NU/swift/DSHLiveActivity.swift" ] && ok "Swift Live Activity 源码就位" || bad "缺 Swift Live Activity"
+  [ -f "$NU/swift/DSHWidget.swift" ] && ok "Swift Widget 源码就位" || bad "缺 Swift Widget"
+  [ -f "$HERE/../project.yml" ] && grep -qF 'DSHWidgetExtension' "$HERE/../project.yml" \
+    && ok "XcodeGen 工程含 Widget target" || bad "XcodeGen 工程缺 Widget target"
+  # Info.plist Live Activity + App Group entitlement
+  python3 - "$APP/Info.plist" "$APP/entitlements.plist" <<'PY' && ok "Live Activity + App Group 配置就位" || bad "Live Activity/App Group 配置缺失"
+import plistlib, sys
+info = plistlib.load(open(sys.argv[1], 'rb'))
+ent  = plistlib.load(open(sys.argv[2], 'rb'))
+assert info.get('NSSupportsLiveActivities') is True
+assert 'group.dev.airdevs.dsh' in ent.get('com.apple.security.application-groups', [])
+PY
 fi
 
 sec "8) 两次构建字节级可复现"

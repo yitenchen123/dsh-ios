@@ -1,0 +1,71 @@
+# XcodeGen 工程定义 — CI (macos-15) 上 `xcodegen generate` 后 xcodebuild。
+# 主 App (OC + Swift 混编) + Widget 扩展 (Live Activity / 小组件 / 控制中心)。
+name: DSHNativeApp
+options:
+  bundleIdPrefix: dev.airdevs
+  deploymentTarget:
+    iOS: "16.1"
+  createIntermediateGroups: true
+
+settingGroups:
+  common:
+    PRODUCT_BUNDLE_IDENTIFIER: dev.airdevs.dsh.app
+    IPHONEOS_DEPLOYMENT_TARGET: "16.1"
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGNING_REQUIRED: NO
+    SWIFT_VERSION: "5.10"
+    CLANG_ENABLE_MODULES: YES
+    ALWAYS_SEARCH_USER_PATHS: NO
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTED_PLATFORMS: iphoneos
+
+targets:
+  DSHNativeApp:
+    type: application
+    platform: iOS
+    settings:
+      groups: [common]
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      INFOPLIST_FILE: app-bundle/payload/var/jb/Applications/DSH.app/Info.plist
+      CODE_SIGN_ENTITLEMENTS: app-bundle/payload/var/jb/Applications/DSH.app/entitlements.plist
+      SWIFT_OBJC_BRIDGING_HEADER: app-bundle/native-ui/swift/DSHNativeApp-Bridging-Header.h
+      SWIFT_OBJC_INTERFACE_HEADER_NAME: DSHNativeApp-Swift.h
+    sources:
+      - path: app-bundle/native-ui/swift/DSHLiveBridge.swift
+      - path: app-bundle/native-ui/main.m
+      - path: app-bundle/native-ui/DSHAppDelegate.m
+      - path: app-bundle/native-ui/DSHTransport.m
+      - path: app-bundle/native-ui/DSHRpcClient.m
+      - path: app-bundle/native-ui/DSHStreamClient.m
+      - path: app-bundle/native-ui/DSHModels.m
+      - path: app-bundle/native-ui/DSHSessionStore.m
+      - path: app-bundle/native-ui/DSHSessionListVC.m
+      - path: app-bundle/native-ui/DSHChatVC.m
+      - path: app-bundle/native-ui/DSHCellFactory.m
+      - path: app-bundle/native-ui/DSHPluginsVC.m
+      - path: app-bundle/native-ui/DSHImportVC.m
+      - path: app-bundle/native-ui/DSHAppGroupStore.m
+      - path: app-bundle/native-ui/DSHSettingsVC.m
+      - path: app-bundle/native-ui/DSHWebVC.m
+      - path: app-bundle/native-ui/DSHGecko.m
+      - path: app-bundle/native-ui/DSHRootVC.m
+      - path: app-bundle/native-ui/swift/DSHLiveActivity.swift
+    embeddedFrameworks: []
+    dependencies:
+      - target: DSHWidgetExtension
+        embed: true
+
+  DSHWidgetExtension:
+    type: app_extension
+    platform: iOS
+    settings:
+      groups: [common]
+      PRODUCT_BUNDLE_IDENTIFIER: dev.airdevs.dsh.app.widget
+      INFOPLIST_FILE: app-bundle/widget/Info.plist
+      CODE_SIGN_ENTITLEMENTS: app-bundle/widget/entitlements.plist
+      SWIFT_OBJC_BRIDGING_HEADER: app-bundle/native-ui/swift/DSHNativeApp-Bridging-Header.h
+    sources:
+      - path: app-bundle/native-ui/swift/DSHWidget.swift
+      - path: app-bundle/native-ui/swift/DSHLiveActivity.swift
+      - path: app-bundle/native-ui/DSHAppGroupStore.m
+      - path: app-bundle/native-ui/DSHModels.m

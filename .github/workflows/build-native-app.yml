@@ -5,7 +5,10 @@ on:
   push:
     paths:
       - 'app-bundle/native-ui/**'
+      - 'app-bundle/widget/**'
       - 'app-bundle/payload/var/jb/Applications/DSH.app/Info.plist'
+      - 'app-bundle/payload/var/jb/Applications/DSH.app/entitlements.plist'
+      - 'project.yml'
       - '.github/workflows/build-native-app.yml'
 
 jobs:
@@ -13,17 +16,82 @@ jobs:
     runs-on: macos-15 # arm64 (M1)；macos-14 标签已下线（2026-11 实测不可用）
     steps:
       - uses: actions/checkout@v4
-      - name: Install ldid
-        run: brew install ldid
-      - name: Build DSHNativeApp (UIKit, arm64)
+      - name: Install tooling
+        run: |
+          brew install ldid xcodegen
+      - name: Generate Xcode project
         run: |
           set -eux
-          sh app-bundle/native-ui/build-native-app.sh "$PWD/DSHNativeApp"
-          lipo -info DSHNativeApp
-          ls -l DSHNativeApp
-          shasum -a 256 DSHNativeApp
+          xcodegen generate --spec project.yml
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+      - name: Download Gecko embed-kit
+        run: |
+          set -eux
+          mkdir -p app-bundle/gecko-kit
+          URL="https://github.com/twoyears666/gecko-shell/releases/download/embed-kit/embed-kit.zip"
+          if ! curl -sSL --retry 3 --fail -o /tmp/embed-kit.zip "$URL"; then
+            curl -sSL --retry 3 --fail -o /tmp/embed-kit.zip "https://gh-proxy.com/$URL"
+          fi
+          unzip -q -o /tmp/embed-kit.zip -d app-bundle/gecko-kit
+          test -d app-bundle/gecko-kit/embed-kit/Frameworks/GeckoView.framework
+          test -d "app-bundle/gecko-kit/embed-kit/PlugIns/Reynard Helper.appex"
+          cat app-bundle/gecko-kit/embed-kit/GIT_SHA || true
+      - name: Build (device, signed ad-hoc via ldid later)
+        run: |
+          set -eux
+          xcodebuild -project DSHNativeApp.xcodeproj \
+            -scheme DSHNativeApp \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/derived \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+      - name: Collect products and pseudosign
+        run: |
+          set -eux
+          APP="$(find build/derived/Build/Products -type d -name 'DSHNativeApp.app' | head -1)"
+          test -n "$APP"
+          EMBED="app-bundle/gecko-kit/embed-kit"
+          mkdir -p "$APP/Frameworks" "$APP/PlugIns"
+          cp -R "$EMBED/Frameworks/." "$APP/Frameworks/"
+          cp -R "$EMBED/PlugIns/." "$APP/PlugIns/"
+          # appex bundle id 必须以宿主 App bundle id 为前缀
+          PB=/usr/libexec/PlistBuddy
+          $PB -c "Set :CFBundleIdentifier dev.airdevs.dsh.app.Helper" \
+              "$APP/PlugIns/Reynard Helper.appex/Info.plist"
+          # JIT helper（以 root 附着到 Gecko 引擎进程开 JIT）
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=14.0 -O2 \
+                app-bundle/gecko-src/ptrace_jit.c -o "$APP/jb_ptrace_jit"
+          chmod 755 "$APP/jb_ptrace_jit"
+          # 逐个伪签：主 App / Widget / Gecko appex / Gecko Frameworks / JIT helper
+          ENT=app-bundle/payload/var/jb/Applications/DSH.app/entitlements.plist
+          WENT=app-bundle/widget/entitlements.plist
+          GENT=app-bundle/gecko-src/appex.entitlements
+          ldid -S"$ENT" "$APP/DSHNativeApp"
+          ldid -S"$WENT" "$APP/PlugIns/DSHWidgetExtension.appex/DSHWidgetExtension" || true
+          ldid -S"$GENT" "$APP/PlugIns/Reynard Helper.appex/Reynard Helper"
+          ldid -S"$GENT" "$APP/PlugIns/Reynard Helper.appex/Reynard Helper"
+          find "$APP/Frameworks" -type f \( -name "*.dylib" -o -name "XUL" -o -name "GeckoShell" -o -name "GeckoView" \) -print0 | while IFS= read -r -d '' f; do
+            ldid -S"$ENT" "$f" || true
+          done
+          ldid -S"app-bundle/gecko-src/jit_helper.entitlements" "$APP/jb_ptrace_jit"
+          # 拷贝主可执行 + 扩展 + JIT helper 到 prebuilt 供单包脚本回填
+          cp "$APP/DSHNativeApp" prebuilt/DSHNativeApp
+          cp "$APP/jb_ptrace_jit" prebuilt/jb_ptrace_jit
+          rm -rf prebuilt/PlugIns
+          mkdir -p prebuilt/PlugIns
+          cp -R "$APP/PlugIns/DSHWidgetExtension.appex" prebuilt/PlugIns/
+          lipo -info prebuilt/DSHNativeApp
+          shasum -a 256 prebuilt/DSHNativeApp
+          lipo -info "$APP/PlugIns/Reynard Helper.appex/Reynard Helper"
       - uses: actions/upload-artifact@v4
         with:
-          name: DSHNativeApp
-          path: DSHNativeApp
+          name: DSHNativeApp-bundle
+          path: |
+            prebuilt/DSHNativeApp
+            prebuilt/jb_ptrace_jit
+            prebuilt/PlugIns/**
           if-no-files-found: error

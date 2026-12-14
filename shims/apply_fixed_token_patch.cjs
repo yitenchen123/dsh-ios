@@ -52,8 +52,11 @@ function walk(dir, out, depth) {
     if (e.isDirectory()) {
       walk(p, out, depth + 1);
     } else if (e.isFile() && e.name === 'index.js') {
-      // .../dsh-client-connection/lib/index.js
-      if (p.replace(/\\/g, '/').endsWith('dsh-client-connection/lib/index.js')) out.push(p);
+      // .../dsh-client-connection/lib/index.js（0.2.x）
+      // .../dsh-host-authentication-token/lib/index.js（0.3.x 起 processLaunchToken 搬到这个包）
+      const norm = p.replace(/\\/g, '/');
+      if (norm.endsWith('dsh-client-connection/lib/index.js') ||
+          norm.endsWith('dsh-host-authentication-token/lib/index.js')) out.push(p);
     }
   }
 }
@@ -81,6 +84,9 @@ for (const file of targets) {
   if (src.includes(MARK)) { skipped++; continue; }
   const m = src.match(ANCHOR);
   if (!m) {
+    // 0.3.0 起 processLaunchToken 搬到 dsh-host-authentication-token，
+    // 旧的 dsh-client-connection 文件里已没有这个函数 —— 不是回归，跳过。
+    if (!src.includes('processLaunchToken')) { skipped++; continue; }
     process.stderr.write(`[FAIL] ${file} 锚点未命中（上游结构变化）\n`); failed++; continue;
   }
   const inject = m[1] +

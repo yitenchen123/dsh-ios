@@ -298,6 +298,17 @@ e43bfad4986084e30e7f984000ba83967d14e38c185c122bd29beaedc8325744  ../app-bundle/
 # setuid helper（App 主动启动用，源码未变、CI 无需重编，随包 4755）
 235443a624cf6c2a34d851d566bf871cf8baf38ae37b63ace0ba372825c4ba09  ../app-bundle/prebuilt/dsh-app-helper
 
+# +ios24.12.1（2026-11-21）：闪退修复 + 进度只上灵动岛 + 真人化操控。
+#   闪退根因：24.12 把 targetURL 赋值押在 ensureDaemonThenLoad 的阻塞 waitpid 之后，
+#   WebContent 启动失败触发 degradeToSafari 时拿到 nil URL → initWithURL:nil 抛
+#   NSInvalidArgumentException(SIGABRT)。本档：targetURL 提前同步赋值、degrade 加
+#   fallback+主线程上屏重试、ensure 改 fire-and-forget 无 waitpid（保留 setuid helper
+#   主动拉起）；删除 DSH 内进度胶囊/内嵌面板（灵动岛 HUD 唯一出口）；移除
+#   phone_intent/open_url/launch_app URL 直达，提示词改真人式 HID 触控优先。
+#   DSHNativeApp 用本地 clang18 + iPhoneOS16.5 SDK 编译 + ldid 伪签（摆脱 GitHub CI）。
+056260f86c4abf769e7ec6d7b2813e8cef4c60c358a39e88ad19ab11bba3abdf  dev.airdevs.dsh_0.2.2-rc.3+ios24.12.1_iphoneos-arm64.deb
+56ff4de24d9ea7fc15bb073cadc2a38ebe56440de20edf290020fd4a7f730aad  ../app-bundle/prebuilt/DSHNativeApp
+
 # --- 可选生态插件（手动安装，不预装）---
 f9f74e0f485148acfe544b88e35c17da196b6ff4c6da4f7a6576a7c566cd068a  dsh-ios-phone-control-0.1.0.tgz
 
@@ -312,3 +323,9 @@ dcf31388bd5ee542a2b0e75d9d292141fb73266f467aa4ffbbd344d032c3212c  fix-transport.
 f091585d9e3d63b2d8be1fadc17068a21d42d6b2912304462b8dca41a8cfc163  ../bundles/node-v22.12.0-iphoneos-arm64
 b69675d9a8ac51a844051c24a3132d05bdd57d015ca2cd4bf9e815a04174c55c  ../bundles/dsh-nodemodules-0.2.1-rc.5+ios1.tar.gz
 c21c84efbbab551b70a90516034a96aff74ad019068a9f855e8eb63dda54caa0  ../bundles/dsh-nodemodules-0.2.2-rc.1+ios1.tar.gz
+
+# --- +ios25：原生对话界面（1:1 复刻 DSH Web UI）+ DeepSeek 会话导入 + Live Activity 桥 ---
+# 主界面 = DSHSessionListVC/DSHChatVC，TypERT RPC over /api + WS，导入 ZIP 走官方插件路由。
+# 本包为本地 OC 交叉编译档（含 SpringBoard HUD 药丸进度）；Swift Live Activity/Widget
+# 扩展需 CI (macos-15 + xcodegen + xcodebuild) 编译回填 PlugIns 后才随包下发。
+69e3fe549d909a1d00881cd781a04cf75cd079ea3418d8c435e152b15b50e570  dev.airdevs.dsh_0.2.2-rc.3+ios25_iphoneos-arm64.deb

@@ -8,10 +8,33 @@
 > 关于 Node 24.9：**（rc.1 时代的历史结论）** 当时公开可得的 iOS arm64 Node 可执行文件确实不存在（详见 [`docs/DSH-NODE-UPGRADE-EVALUATION.md`](docs/DSH-NODE-UPGRADE-EVALUATION.md)），但实证发现官方 `0.2.2-rc.1` 的四处 Node 22.12 兼容补丁锚点与 `0.2.1-rc.5` **逐字一致**，因此用同一套补丁 + 同一个已验证的 Node 22.12.0，做出了经 31 项核验（含真 boot、会话创建与恢复）的完整升级包。
 >
 > **⚠️ 2026-11-14 更正**：上面「不存在」的结论已被本仓库自己的 CI 推翻 —— GitHub Actions run `43532556241` 成功编译出 **Node v24.19.0 iOS arm64 独立 CLI**（artifact `14095226518` / Release `node24-exp`，SHA `8bebb2a2…`）。且 rc.3 的 `engines.node >= 24.9.0` **不是 advisory**（`bin.js` 用 `import.meta.main`）。故 rc.3 单包已改用该成品。首版 `+ios24` 在 A11 真机上暴露运行时不兼容，
-**当前推荐档位是 `+ios24.12` 正式版**（点开 App 像官方那样主动拉起 DSH + 终端敲 `dsh` 复用同一实例打印网页链接，完整保留 +ios24.11 全屏 WebView / 动态端口 / 无书签 / 灵动岛），
-详见下方「正式版 +ios24.12」章节与 `one-package/README.md`。
+**当前推荐档位是 `+ios24.12.1` 正式版**（修复 24.12 的点开即闪退 + 进度只上灵动岛 + 操控彻底真人化，完整保留 24.11 全屏 WebView / 动态端口 / 无书签与 24.12 主动拉起 / 终端复用），
+详见下方「正式版 +ios24.12.1」章节与 `one-package/README.md`。
 
 ---
+
+## 正式版 · `+ios24.12.1`（2026-11-21，闪退修复 + 灵动岛唯一进度 + 真人化）
+
+> **优先安装此档**。Release 附件：
+> `dev.airdevs.dsh_0.2.2-rc.3+ios24.12.1_iphoneos-arm64.deb`（SHA 见 `dist/SHA256SUMS.txt`）。
+>
+> **修复 24.12 的点开即闪退**：崩溃日志锁定为 `-[DSHWebVC degradeToSafari]` 把 nil URL 传给
+> `SFSafariViewController initWithURL:`（SIGABRT / NSInvalidArgumentException）。根因是 24.12
+> 把 `targetURL` 赋值押在后台 `waitpid` 之后，而 rootless 手签 App 的 WKWebView WebContent
+> 进程启动失败、崩溃回调抢在赋值之前触发。本档三处加固：
+> ① `viewDidLoad` 里同步先赋 `targetURL`（fallback 恒非 nil）；
+> ② `degradeToSafari` 加 fallback + 主线程上屏重试，绝不 `initWithURL:nil`；
+> ③ 保留 setuid helper 主动拉起，但改 fire-and-forget（去掉阻塞 `waitpid`）。
+>
+> **进度只上灵动岛**：删除 DSH Web UI 内嵌进度面板与 App 内悬浮胶囊；进度唯一出口是
+> SpringBoard 灵动岛药丸（读 `hud.json`，150ms 刷新，不依赖 APNs）。安装后 respring 一次。
+>
+> **操控彻底真人化**：移除 `phone_intent` / `open_url` / `launch_app` 的 URL-scheme 直达，
+> 所有操作走真实 IOHIDEvent 触控（tap/swipe/输入/按键）；打开 App = `home` 回主屏 →
+> `screenshot`/`find` 定位图标 → `tap` 坐标。系统提示词改为真人式优先。
+>
+> 本地构建：`DSHNativeApp` 由本地 clang 18 + iPhoneOS16.5 SDK 编译 + ldid 伪签，**不再依赖 GitHub CI**。
+> 核验：`verify-one-package.sh` 210 项 + `verify-phone-bridge.sh` 83 项全过。
 
 ## 正式版 · `+ios24.12`（2026-11-19，App 主动启动 + 终端复用实例）
 

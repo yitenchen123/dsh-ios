@@ -28,6 +28,7 @@ SDE="${SOURCE_DATE_EPOCH:-1700000000}"
 # 用 CI 编出的 Node 24 时显式传 DSH_IOS_TAG=ios24，产出并列实验档，
 # 绝不覆盖 +ios18 交付物，也不改仓库里的 control 原文件。
 TAG="${DSH_IOS_TAG:-ios18}"
+KVER="${DSH_KERNEL_VERSION:-0.2.2-rc.3}"
 
 for c in python3 node dpkg-deb sha256sum tar; do
     command -v "$c" >/dev/null 2>&1 || { echo "缺少 $c" >&2; exit 1; }
@@ -175,20 +176,26 @@ for m in 'safari16-polyfill.js' 'dsh-ios-manual-install-transform.js'; do
     node --check "$FRONT/assets/$m" || { echo "构建中止：assets/$m 语法错误" >&2; exit 1; }
 done
 
-# [4b/6] +ios24.8 实时进度面板 —— 注入 DSH Web UI 内部（用户 100% 看得见的位置）。
-# 单包专用注入脚本，绝不动共享 shims/apply_frontend_inject.cjs（保护 +ios15 SHA）。
-echo "==> [4b/6] 注入 DSH Web UI 内嵌实时进度面板"
-node "$HERE/apply_live_progress_inject.cjs" \
-    "$FRONT" \
-    "$HERE/dsh-ios-live-progress.js" || exit 1
+# [4b/6] 实时进度面板 —— +ios24.12.1 起默认关闭（进度唯一出口 = 灵动岛）。
+# 用户要求「不要在 DSH 内加进度 HUD，进度只上灵动岛」。因此这里不再注入
+# dsh-ios-live-progress.js，并主动清理前端源码里可能已存在的旧注入痕迹
+# （避免 bundle 里带了旧卡片）。DSH_INLINE_HUD=1 可显式恢复（调试用）。
+echo "==> [4b/6] 实时进度面板：$( [ "${DSH_INLINE_HUD:-0}" = "1" ] && echo '显式保留' || echo '禁用（进度只上灵动岛）' )"
 LP="$FRONT/assets/dsh-ios-live-progress.js"
-grep -q 'dsh-ios-live-progress.js' "$FRONT/index.html" || { echo "构建中止：index.html 缺进度面板引用" >&2; exit 1; }
-[ -f "$LP" ] || { echo "构建中止：缺 assets/dsh-ios-live-progress.js" >&2; exit 1; }
-node --check "$LP" || { echo "构建中止：进度面板脚本语法错误" >&2; exit 1; }
-for needle in '127.0.0.1:8091' '/events' '/progress'; do
-    grep -qF "$needle" "$LP" || { echo "构建中止：进度面板缺 $needle（疑似空壳）" >&2; exit 1; }
-done
-echo "    进度面板已注入（SSE 主通道 + 轮询兜底 + DOM 观察终极兜底）"
+if [ "${DSH_INLINE_HUD:-0}" = "1" ]; then
+    node "$HERE/apply_live_progress_inject.cjs" "$FRONT" "$HERE/dsh-ios-live-progress.js" || exit 1
+    grep -q 'dsh-ios-live-progress.js' "$FRONT/index.html" || { echo "构建中止：index.html 缺进度面板引用" >&2; exit 1; }
+    echo "    DSH_INLINE_HUD=1：进度面板已显式注入"
+else
+    # 移除 index.html 里的 <script ...dsh-ios-live-progress.js...> 引用行
+    if grep -qF 'dsh-ios-live-progress.js' "$FRONT/index.html" 2>/dev/null; then
+        sed -i'' '/dsh-ios-live-progress\.js/d' "$FRONT/index.html"
+    fi
+    # 移除已落地的面板脚本文件
+    [ -f "$LP" ] && rm -f "$LP"
+    ! grep -qF 'dsh-ios-live-progress.js' "$FRONT/index.html" || { echo "构建中止：未能清除进度面板引用" >&2; exit 1; }
+    echo "    已确保 DSH Web UI 内无进度面板（灵动岛为唯一进度出口）"
+fi
 
 echo "==> [5/6] 内置纯 JS pnpm（让「安装插件前需配置 pnpm 环境」不再出现）"
 PNPMSRC="$ROOT/bundles/pnpm"
@@ -209,15 +216,21 @@ hits = 0
 for dp, dns, fns in os.walk(root):
     for n in fns:
         p = os.path.join(dp, n)
-        if p.replace('\\', '/').endswith('dsh-client-connection/lib/index.js'):
+        norm = p.replace('\\', '/')
+        if (norm.endswith('dsh-client-connection/lib/index.js') or
+                norm.endswith('dsh-host-authentication-token/lib/index.js')):
             s = open(p, encoding='utf-8').read()
+            # 0.3.0 起 processLaunchToken 搬到了 dsh-host-authentication-token；
+            # 旧包文件里没有这个函数时不算未打补丁。
+            if 'processLaunchToken' not in s and 'DSH_WEB_TOKEN' not in s:
+                continue
             assert 'process.env.DSH_WEB_TOKEN' in s, '未打补丁: ' + p
             assert ('"'+tok+'"') in s, '缺省 token 不一致: ' + p
             hits += 1
-assert hits >= 1, '没有任何 dsh-client-connection/lib/index.js 被打补丁'
+assert hits >= 1, '没有任何 token 文件被打补丁'
 print('    已打补丁文件: %d' % hits)
 PY
-for f in $(find "$ENGINE/node_modules" -path '*dsh-client-connection/lib/index.js'); do
+for f in $(find "$ENGINE/node_modules" -path '*dsh-client-connection/lib/index.js' -o -path '*dsh-host-authentication-token/lib/index.js'); do
     node --check "$f" || { echo "补丁后 $f 语法错误" >&2; exit 1; }
 done
 
@@ -227,7 +240,6 @@ done
 for spec in \
   "@deepseek-ai/dsh-web-frontend/dist/assets/safari16-polyfill.js|AbortSignal.any" \
   "@deepseek-ai/dsh-web-frontend/dist/assets/dsh-ios-manual-install-transform.js|__dshIosTransformSpec" \
-  "@deepseek-ai/dsh-web-frontend/dist/assets/dsh-ios-live-progress.js|127.0.0.1:8091" \
   "@deepseek-ai/dsh-plugin-manager/lib/index.js|git-probe-shortcircuit" \
   "@deepseek-ai/dsh-plugin-market/lib/index.js|redirect: \"follow\"" \
   "@deepseek-ai/dsh-client-ui-plugin-manager/lib/client.js|__dshIosTransformSpec"; do
@@ -267,6 +279,33 @@ mkdir -p "$STAGE/DEBIAN" "$STAGE/var/jb/usr/lib/dsh" "$STAGE/var/jb/usr/bin" \
 
 # 3a 引擎树（node_modules + bin/node + 可选 libexec）
 cp -a "$ENGINE/." "$STAGE/var/jb/usr/lib/dsh/"
+
+# 3a-1 +ios25：构建期启用官方实验性「DeepSeek 会话导入」插件。
+# 该插件随引擎树分发，但官方 shipped profile 默认不挂载（只有插件自身
+# cordis.patch.yml 有 - insert）。原生「导入」入口依赖 host 端注册上传路由
+# POST /api/deepseek-chat-import/archive，故构建期把 insert 合并进打包 patch。
+# 注意：只改 stage 临时副本，运行时零写入 $DSH_HOME（用户数据一个字节不动）。
+python3 - "$STAGE/var/jb/usr/lib/dsh/node_modules/@deepseek-ai/dsh-web-app/cordis.patch.yml" <<'PY'
+import sys, io
+p = sys.argv[1]
+try:
+    s = open(p, encoding='utf-8').read()
+except FileNotFoundError:
+    print('    警告：未找到 dsh-web-app/cordis.patch.yml，跳过导入插件启用')
+    sys.exit(0)
+if 'dsh-deepseek-chat-import' in s:
+    print('    cordis.patch.yml 已含导入插件，无需重复')
+    sys.exit(0)
+block = (
+    '\n# +ios25: enable DeepSeek chat import for the native import entry.\n'
+    '- insert:\n'
+    '    - id: deepseek-chat-import\n'
+    "      name: '@deepseek-ai/dsh-deepseek-chat-import'\n"
+)
+with io.open(p, 'a', encoding='utf-8') as f:
+    f.write(block)
+print('    构建期已把 deepseek-chat-import insert 合并进 cordis.patch.yml')
+PY
 
 # 3b 根 payload：wrapper / doctor / pnpm / 档位链 / 环境文件
 cp -a "$ROOT/payload/var/jb/usr/bin/." "$STAGE/var/jb/usr/bin/"
@@ -341,6 +380,56 @@ APPB="$ROOT/app-bundle"
 cp "$APPB/prebuilt/DSHNativeApp"    "$STAGE/var/jb/Applications/DSH.app/DSHNativeApp"
 cp "$APPB/prebuilt/DSHLauncher"     "$STAGE/var/jb/Applications/DSH.app/DSHLauncher"
 cp "$APPB/prebuilt/dsh-app-helper"  "$STAGE/var/jb/usr/bin/dsh-app-helper"
+# +ios25：原生对话界面含 Swift Live Activity / Widget 扩展（CI xcodebuild 产物）。
+# 有则回填 PlugIns/；本地纯 OC 档无此产物时跳过（Live Activity 降级为 App Group 快照，
+# 不影响对话/导入主流程）。
+if [ -d "$APPB/prebuilt/PlugIns" ]; then
+    mkdir -p "$STAGE/var/jb/Applications/DSH.app/PlugIns"
+    cp -a "$APPB/prebuilt/PlugIns/." "$STAGE/var/jb/Applications/DSH.app/PlugIns/"
+    echo "    Widget 扩展已回填到 PlugIns/"
+else
+    echo "    注意：无 prebuilt/PlugIns（本地 OC 档），本包不含 Live Activity 扩展"
+fi
+# 3e-1 内嵌 Gecko 渲染层（移植自 twoyears666/dsh-ios embed-kit）
+#   Frameworks/：GeckoView / GeckoShell / XUL / dylibs
+#   PlugIns/：Reynard Helper.appex（渲染进程，bundle id 必须带宿主前缀）
+#   jb_ptrace_jit：setuid root，给 Gecko 引擎进程开 JIT
+GK="$APPB/gecko-kit/embed-kit"
+[ -d "$GK/Frameworks/GeckoView.framework" ] || {
+    echo "缺 Gecko embed-kit：$GK（先解压 embed-kit.zip；CI 会自动下载）" >&2; exit 1
+}
+APPST="$STAGE/var/jb/Applications/DSH.app"
+mkdir -p "$APPST/Frameworks" "$APPST/PlugIns"
+cp -a "$GK/Frameworks/." "$APPST/Frameworks/"
+cp -a "$GK/PlugIns/." "$APPST/PlugIns/"
+python3 - "$APPST/PlugIns/Reynard Helper.appex/Info.plist" <<'PYPLIST'
+import plistlib, sys
+p = sys.argv[1]
+d = plistlib.load(open(p, 'rb'))
+d['CFBundleIdentifier'] = 'dev.airdevs.dsh.app.Helper'
+plistlib.dump(d, open(p, 'wb'))
+print('    Gecko appex bundle id = dev.airdevs.dsh.app.Helper')
+PYPLIST
+[ -f "$APPB/prebuilt/jb_ptrace_jit" ] || {
+    echo "缺 $APPB/prebuilt/jb_ptrace_jit：先跑 build-native-app workflow 并回填产物" >&2; exit 1
+}
+cp "$APPB/prebuilt/jb_ptrace_jit" "$APPST/jb_ptrace_jit"
+chmod 755 "$APPST/jb_ptrace_jit"
+mkdir -p "$STAGE/var/jb/usr/lib/dsh"
+cp "$APPB/gecko-src/appex.entitlements" "$STAGE/var/jb/usr/lib/dsh/gecko-appex.entitlements"
+cp "$APPB/gecko-src/jit_helper.entitlements" "$STAGE/var/jb/usr/lib/dsh/gecko-jit.entitlements"
+if command -v ldid >/dev/null 2>&1; then
+    ENT="$APPST/entitlements.plist"
+    GENT="$APPB/gecko-src/appex.entitlements"
+    ldid -S"$ENT" "$APPST/DSHNativeApp" 2>/dev/null || true
+    ldid -S"$GENT" "$APPST/PlugIns/Reynard Helper.appex/Reynard Helper" 2>/dev/null || true
+    ldid -S"$APPB/gecko-src/jit_helper.entitlements" "$APPST/jb_ptrace_jit" 2>/dev/null || true
+    find "$APPST/Frameworks" -type f \( -name "*.dylib" -o -name "XUL" -o -name "GeckoShell" -o -name "GeckoView" \) -print0 | while IFS= read -r -d '' f; do
+        ldid -S"$ENT" "$f" 2>/dev/null || true
+    done
+    echo "    Gecko Frameworks/PlugIns 已伪签"
+fi
+echo "    内嵌 Gecko 渲染层已就位（Frameworks + Reynard appex + JIT helper）"
 python3 "$APPB/make_app_icon.py" "$STAGE/var/jb/Applications/DSH.app" | sed 's/^/    /'
 
 # 3e-2 手机操控（DSH GO 的 iOS 等价实现：SpringBoard 常驻 AX + HID 注入）
@@ -356,14 +445,8 @@ mkdir -p "$DL" "$STAGE/var/jb/usr/lib/dsh-phone-bridge" \
          "$STAGE/var/jb/usr/share/doc/dev.airdevs.dsh"
 cp "$NATIVE/prebuilt/dsh-ios-control.dylib" "$DL/dsh-ios-control.dylib"
 cp "$NATIVE/dsh-ios-control.plist"          "$DL/dsh-ios-control.plist"
-# +ios24.7 实时进度胶囊（SpringBoard 注入，只读 hud.json，不开端口）
-if [ -f "$NATIVE/hud/dsh-ios-hud.dylib" ]; then
-    cp "$NATIVE/hud/dsh-ios-hud.dylib" "$DL/dsh-ios-hud.dylib"
-    cp "$NATIVE/hud/dsh-ios-hud.plist" "$DL/dsh-ios-hud.plist"
-else
-    echo "缺 Native HUD 产物：$NATIVE/hud/dsh-ios-hud.dylib（先跑 build-native-hud workflow）" >&2
-    exit 1
-fi
+# +ios30 起：去掉注入 SpringBoard 的 HUD 药丸（挡视野），
+# 实时进度改由 App 原生 Live Activity / 灵动岛显示（DSHLiveBridge + Widget）。
 cp "$NATIVE/prebuilt/mcp-logreader"         "$STAGE/var/jb/usr/bin/mcp-logreader"
 cp "$PB/server.cjs" "$PB/ensure-config.cjs" "$STAGE/var/jb/usr/lib/dsh-phone-bridge/"
 cp "$PB/dsh-phone-bridge-daemon" "$PB/dsh-phone-bridge-ctl" "$STAGE/var/jb/usr/bin/"
@@ -376,7 +459,6 @@ chmod 755 "$STAGE/var/jb/usr/bin/mcp-logreader" \
           "$STAGE/var/jb/usr/bin/dsh-autostart" \
           "$STAGE/var/jb/usr/bin/dsh-autostart-agent"
 chmod 644 "$DL/dsh-ios-control.dylib" "$DL/dsh-ios-control.plist" \
-          "$DL/dsh-ios-hud.dylib" "$DL/dsh-ios-hud.plist" \
           "$STAGE/var/jb/usr/lib/dsh-phone-bridge/"*.cjs \
           "$STAGE/var/jb/Library/LaunchAgents/dev.airdevs.dsh.agent.plist" \
           "$STAGE/var/jb/Library/LaunchDaemons/dev.airdevs.dsh.phone-bridge.plist"
@@ -401,7 +483,7 @@ cp -a "$HERE/DEBIAN/." "$STAGE/DEBIAN/"
 # 并列实验档（如 Node 24）只改 stage 内 control 的 Version，仓库原文件
 # 不动；默认 ios18 时一字不改，保证已发布产物逐字节可复现。
 if [ "$TAG" != "ios18" ]; then
-    sed "s/^Version: .*/Version: 0.2.2-rc.3+${TAG}/" \
+    sed "s/^Version: .*/Version: ${KVER}+${TAG}/" \
         "$HERE/DEBIAN/control" > "$STAGE/DEBIAN/control"
     echo "    版本标签: +$TAG（并列实验档，不覆盖 +ios18）"
 fi
@@ -614,7 +696,6 @@ for f in \
   "$STAGE/var/jb/usr/lib/dsh/node_modules/@deepseek-ai/dsh-client-connection/lib/index.js" \
   "$STAGE/var/jb/usr/lib/dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/safari16-polyfill.js" \
   "$STAGE/var/jb/usr/lib/dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/dsh-ios-manual-install-transform.js" \
-  "$STAGE/var/jb/usr/lib/dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/dsh-ios-live-progress.js" \
   "$STAGE/var/jb/usr/lib/dsh/node_modules/@deepseek-ai/dsh-plugin-market/lib/worker-parse.cjs" \
   "$STAGE/var/jb/usr/lib/dsh/dsh-extras-postinst.sh" \
   "$STAGE/var/jb/usr/lib/dsh/dsh-extras-prerm.sh" \
@@ -678,23 +759,24 @@ echo "    图片支持 / 手机操控断言通过（preload + 原生层 + bridge
 
 # +ios24.7：实时进度 HUD + 组合动作 + 自启兜底（缺任何一件都不允许出包）
 for f in \
-  "$STAGE/var/jb/Library/MobileSubstrate/DynamicLibraries/dsh-ios-hud.dylib" \
-  "$STAGE/var/jb/Library/MobileSubstrate/DynamicLibraries/dsh-ios-hud.plist" \
   "$STAGE/var/jb/usr/bin/dsh-autostart" \
   "$STAGE/var/jb/usr/bin/dsh-autostart-agent" \
   "$STAGE/var/jb/Library/LaunchAgents/dev.airdevs.dsh.agent.plist"; do
     [ -e "$f" ] || { echo "构建中止：缺 $f" >&2; exit 1; }
 done
-HM=$(od -An -tx1 -N4 "$STAGE/var/jb/Library/MobileSubstrate/DynamicLibraries/dsh-ios-hud.dylib" 2>/dev/null | tr -d ' \n')
-[ "$HM" = "cffaedfe" ] || { echo "构建中止：dsh-ios-hud.dylib 不是 arm64 Mach-O (magic=$HM)" >&2; exit 1; }
-python3 - "$STAGE/var/jb/Library/MobileSubstrate/DynamicLibraries/dsh-ios-hud.plist" <<'PY'
-import plistlib, sys
-d = plistlib.load(open(sys.argv[1], 'rb'))
-assert 'com.apple.springboard' in d['Filter']['Bundles'], 'HUD 未过滤 SpringBoard'
-print('    HUD 注入目标 = SpringBoard')
-PY
-grep -q 'dsh-ios-hud.dylib' "$STAGE/var/jb/usr/lib/dsh/dsh-extras-postinst.sh" || {
-    echo "构建中止：extras-postinst 未给 HUD 授权/sign" >&2; exit 1; }
+# +ios30：包内不得再带 SpringBoard HUD 药丸（挡视野），进度走原生 Live Activity
+[ ! -e "$STAGE/var/jb/Library/MobileSubstrate/DynamicLibraries/dsh-ios-hud.dylib" ] || {
+    echo "构建中止：仍带 SpringBoard HUD dylib（应改走原生灵动岛 Live Activity）" >&2; exit 1; }
+grep -q 'DSHLiveBridge' "$ROOT/app-bundle/native-ui/DSHAppDelegate.m" || {
+    echo "构建中止：App 进度轮询未接原生 Live Activity（DSHLiveBridge）" >&2; exit 1; }
+grep -q 'UIApplicationSceneManifest' "$STAGE/var/jb/Applications/DSH.app/Info.plist" || {
+    echo "构建中止：Info.plist 缺 Scene manifest（Gecko 启动契约）" >&2; exit 1; }
+for f in "$STAGE/var/jb/Applications/DSH.app/Frameworks/GeckoShell.framework/GeckoShell" \
+         "$STAGE/var/jb/Applications/DSH.app/PlugIns/Reynard Helper.appex/Reynard Helper" \
+         "$STAGE/var/jb/Applications/DSH.app/jb_ptrace_jit"; do
+    [ -e "$f" ] || { echo "构建中止：缺 Gecko 组件 $f" >&2; exit 1; }
+done
+echo "    进度仅原生 Live Activity（无 SpringBoard HUD）；Gecko 组件齐全"
 grep -q "phone_act" "$STAGE/var/jb/usr/lib/dsh-phone-bridge/server.cjs" || {
     echo "构建中止：bridge 缺 phone_act 组合动作" >&2; exit 1; }
 grep -q "watch_screen" "$STAGE/var/jb/usr/lib/dsh-phone-bridge/server.cjs" || {
@@ -712,16 +794,10 @@ echo "    实时进度 / 组合动作 / 自启兜底断言通过"
 echo "==> 构建期 +ios24.8 断言（实时进度可见性 / 事件流 / 省往返工具）"
 FR="$STAGE/var/jb/usr/lib/dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist"
 BR="$STAGE/var/jb/usr/lib/dsh-phone-bridge"
-# 1) 前端进度面板真的注入了 index.html 且连的是本机事件端点
-grep -q 'dsh-ios-live-progress.js' "$FR/index.html" || {
-    echo "构建中止：index.html 未注入实时进度面板" >&2; exit 1; }
-[ -f "$FR/assets/dsh-ios-live-progress.js" ] || {
-    echo "构建中止：缺进度面板脚本" >&2; exit 1; }
-node --check "$FR/assets/dsh-ios-live-progress.js" || exit 1
-for needle in '127.0.0.1:8091' '/events' '/progress' 'DOMContentLoaded'; do
-    grep -qF "$needle" "$FR/assets/dsh-ios-live-progress.js" || {
-        echo "构建中止：进度面板缺 $needle" >&2; exit 1; }
-done
+# 1) +ios24.12.1 真人化/灵动岛：DSH Web UI 内不得有进度面板
+if grep -qF 'dsh-ios-live-progress.js' "$FR/index.html" || [ -f "$FR/assets/dsh-ios-live-progress.js" ]; then
+    echo "构建中止：DSH Web UI 内仍有进度面板（进度只上灵动岛）" >&2; exit 1; fi
+echo "    DSH Web UI 无内嵌进度面板（灵动岛为唯一进度出口）"
 # 2) bridge 事件流：SSE / 轮询 / 启动即写 / 心跳常驻 / 序号续传
 for needle in 'emitEvent' 'text/event-stream' 'Last-Event-ID' '/progress' 'sseClients' \
               'writeIdleHud' "emitEvent('idle'" 'level: HUD_LEVEL'; do
@@ -743,7 +819,7 @@ node --check "$BR/ensure-config.cjs" || exit 1
 # 5) ctl 的 HUD 诊断命令
 grep -qF 'hud_diag' "$STAGE/var/jb/usr/bin/dsh-phone-bridge-ctl" || {
     echo "构建中止：ctl 缺 hud 诊断命令" >&2; exit 1; }
-echo "    +ios24.8 断言通过（进度面板 / SSE / 效率工具 / 8090 去重 / HUD 诊断）"
+echo "    +ios24.8 断言通过（无内嵌进度面板 / SSE / 效率工具 / 8090 去重 / HUD 诊断）"
 
 # +ios24.9：深度对标 DSH Go 的手机 Agent 效率模型。固定工具集（KV cache）、
 # 按行增量读屏（ScreenDigest/ScreenVerdict）、串行队列与 epoch 围栏、
@@ -770,23 +846,26 @@ for needle in 'function runSerialized' 'function controlApply' 'publicControlSta
     grep -qF "$needle" "$BR/server.cjs" || {
         echo "构建中止：bridge 缺串行围栏/控制端点 $needle" >&2; exit 1; }
 done
-# 4) 省链路新工具真的接进 callLocal 分发
-for needle in "case 'phone_screen':" "case 'phone_intent':" "case 'phone_collect':" \
+# 4) 省链路新工具真的接进 callLocal 分发（+ios24.12.1 真人化：不含 phone_intent）
+for needle in "case 'phone_screen':" "case 'phone_collect':" \
               "case 'phone_skill_save':" "case 'phone_skill_run':" \
               "case 'phone_skill_list':" "case 'phone_handoff':" \
               "case 'phone_control':" "case 'phone_native':" "case 'phone_batch':"; do
     grep -qF "$needle" "$BR/server.cjs" || {
         echo "构建中止：bridge 缺工具分发 $needle" >&2; exit 1; }
 done
-# 5) 进度面板可交互：暂停/继续/停止/插话/handoff 确认卡走 /control
-for needle in 'sendControl' "BRIDGE + '/control'" 'handoffBox' 'interjectInput' \
-              "case 'paused'" 'snap.control' 'EventSource'; do
-    grep -qF "$needle" "$FR/assets/dsh-ios-live-progress.js" || {
-        echo "构建中止：进度面板缺交互要素 $needle" >&2; exit 1; }
+# 4b) +ios24.12.1 真人化：URL 直达工具定义已移除，提示词改为真人式
+if grep -qF "tool('phone_intent'" "$BR/server.cjs" || grep -qF "tool('open_url'" "$BR/server.cjs" || grep -qF "tool('launch_app'" "$BR/server.cjs"; then
+    echo "构建中止：bridge 仍定义 URL 直达工具（违反真人化）" >&2; exit 1; fi
+grep -qF '真人化纪律' "$BR/server.cjs" || {
+    echo "构建中止：bridge 提示词缺真人化纪律" >&2; exit 1; }
+# 5) 控制/事件端点仍在 bridge（进度面板已移除，但暂停/停止与 SSE 事件流保留）
+for needle in "url === '/control'" "url === '/events'" 'text/event-stream'; do
+    grep -qF "$needle" "$BR/server.cjs" || {
+        echo "构建中止：bridge 缺 $needle" >&2; exit 1; }
 done
 node --check "$BR/server.cjs" || exit 1
-node --check "$FR/assets/dsh-ios-live-progress.js" || exit 1
-echo "    +ios24.9 断言通过（固定工具集 / 增量读屏 / 串行围栏 / 10 个新工具 / 面板交互）"
+echo "    +ios24.9 断言通过（固定工具集 / 增量读屏 / 串行围栏 / 真人工具集 / 控制端点）"
 
 # +ios24.10：原生 App 主入口 + 灵动岛药丸形态
 echo "==> 构建期 +ios24.10 断言（原生 App 主入口 / 药丸形态 / 人话状态）"
@@ -801,11 +880,6 @@ assert d.get('CFBundleExecutable') == 'DSHNativeApp', d.get('CFBundleExecutable'
 assert 'SBAppTags' not in d, 'native App 仍被隐藏'
 print('    Info.plist 主入口 = DSHNativeApp 且未隐藏')
 PY
-# 药丸形态源码断言
-for needle in 'verbLabel' 'shape' 'pill_w' 'colorWithWhite:0.02 alpha:0.97'; do
-    grep -qF "$needle" "$ROOT/phone-bridge/native/hud/HUDOverlay.m" || {
-        echo "构建中止：HUD 药丸形态缺 $needle" >&2; exit 1; }
-done
 # server.cjs 人话状态
 for needle in 'function humanVerb' 'noteRecent' 'verb: verb' 'recent: recentOps.slice()'; do
     grep -qF "$needle" "$BR/server.cjs" || { echo "构建中止：server.cjs 缺 $needle" >&2; exit 1; }

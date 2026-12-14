@@ -6,22 +6,26 @@
  *   /var/jb/var/log/dsh-app/web-token -> loopback token（与引擎固定 token 同源）
  * 读不到则回退到编译期常量 3080 / kDefaultToken，绝不白屏。
  *
- * 关键设计（+ios24.11）：
+ * 关键设计（+ios24.12.1 闪退修复）：
  *  1) 观感 = 官方桌面端：全屏 WebView，隐藏一切浏览器 chrome，就是普通 APP。
  *  2) rootless 手签 App 的 WKWebView 可能无法启动 WebContent XPC（见历史实测）。
  *     因此内置「看门狗」：WebView 若在 6s 内没有 didFinish / 进程崩溃 / 加载失败，
  *     自动降级到 SFSafariViewController 打开同一 URL，保证「不断」。
- *  3) 灵动岛进度继续由独立 SpringBoard HUD 读 hud.json 驱动，与本界面解耦，
- *     不依赖 WebView，也不依赖 APNs。
- *  4) 保留悬浮进度胶囊（可选显示）与控制，数据直读本机 bridge 8091，
- *     与 HUD 共用同一份 verb/recent 人话状态。
+ *  3) 灵动岛进度由独立 SpringBoard HUD 读 hud.json 驱动，与本界面完全解耦，
+ *     不依赖 WebView，也不依赖 APNs。DSH 内部不再显示任何进度 HUD / 胶囊。
+ *  4) 【闪退根因修复】24.12 把 targetURL 的赋值挪到 ensureDaemonThenLoad 的
+ *     waitpid 之后；而 WebContent 若在赋值前崩溃，degradeToSafari 会拿到 nil
+ *     URL 并抛 NSInvalidArgumentException（SIGABRT）。本版三处加固：
+ *       a. viewDidLoad 里同步先赋 targetURL（buildURL 恒返回非 nil）；
+ *       b. degradeToSafari 对 URL 做 fallback + nil 早退，绝不 initWithURL:nil；
+ *       c. ensureDaemonThenLoad 去掉阻塞式 waitpid，改后台异步探活。
  */
 #import "DSHWebVC.h"
 #import "DSHSettingsVC.h"
+#import "DSHGecko.h"
 #import <WebKit/WebKit.h>
 #import <SafariServices/SafariServices.h>
 #import <spawn.h>
-#import <sys/wait.h>
 #import <unistd.h>
 #import <dispatch/dispatch.h>
 
@@ -31,15 +35,13 @@ static NSString *const kPortFile  = @"/var/jb/var/log/dsh-app/web-port";
 static NSString *const kTokenFile = @"/var/jb/var/log/dsh-app/web-token";
 static NSString *const kDefaultPort  = @"3080";
 static NSString *const kDefaultToken = @"dshios-fixed-token-8f3a2c";
-static NSString *const kBridge = @"http://127.0.0.1:8091";
 
 @interface DSHWebVC () <WKNavigationDelegate, WKUIDelegate, SFSafariViewControllerDelegate>
 @property (nonatomic, strong) WKWebView *web;
-@property (nonatomic, strong) UIView *capsule;
-@property (nonatomic, strong) UILabel *capsuleLabel;
 @property (nonatomic, strong) NSTimer *watchdog;
 @property (nonatomic, assign) BOOL didFinish;
 @property (nonatomic, assign) BOOL degraded;
+@property (nonatomic, assign) BOOL attemptingDegrade;
 @property (nonatomic, strong) NSURL *targetURL;
 @end
 
@@ -62,32 +64,61 @@ static NSString *const kBridge = @"http://127.0.0.1:8091";
     [super viewDidLoad];
     self.view.backgroundColor = [UIColor colorWithRed:0.09 green:0.10 blue:0.12 alpha:1.0];
     self.title = @"DeepSeek Harness";
+    // 【闪退修复 a】必须先同步赋好 targetURL。buildURL 读状态文件且带
+    // 3080/固定 token 的 fallback，恒返回非 nil。这样即便下面的 ensure
+    // 还没返回、WebContent 就崩溃触发 degradeToSafari，也不会 initWithURL:nil。
+    self.targetURL = [self buildURL];
+    // 内嵌 Gecko 优先：Gecko 可用时它才是能真正渲染官方 Web UI 的路径；
+    // 不可用才走 WKWebView → SFSafari 的旧兜底链。
+    if ([DSHGecko available]) {
+        UIViewController *g = [DSHGecko makeKeyboardWrappedViewControllerWithURL:self.targetURL.absoluteString];
+        if (g != nil) {
+            g.modalPresentationStyle = UIModalPresentationFullScreen;
+            __weak typeof(self) weakSelf = self;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                [weakSelf presentViewController:g animated:NO completion:nil];
+            });
+            [self ensureDaemonInBackground];
+            return;
+        }
+    }
     [self buildWebView];
-    [self buildCapsule];
     [self buildSettingsButton];
+    [self loadTarget];
     // +ios24.12：像官方桌面端那样，App 打开就主动拉起 DSH 引擎。
-    // 用包内 setuid helper 执行幂等的 `dsh-app-ctl ensure`——daemon 已在跑
-    // 就秒回，没跑才 bootstrap+kickstart。放到后台队列，不阻塞主线程；
-    // 完成后回主线程按状态文件里的真实端口加载 WebView（绝不用写死 3080）。
-    [self ensureDaemonThenLoad];
+    // 但【闪退修复 c】改为「后台异步 ensure」：不再阻塞 waitpid、不再延迟
+    // targetURL 赋值。页面先用 fallback URL 正常加载；ensure 完成后若读到
+    // 真实端口与当前不同，才回主线程更新 targetURL 并 reload 一次。
+    [self ensureDaemonInBackground];
 }
 
-// 主动拉起 daemon 后加载 Web UI。helper 缺失/失败都降级为直接加载，绝不白屏。
-- (void)ensureDaemonThenLoad {
+// 后台主动拉起 daemon（保留 +ios24.12 的「点开即启动」体验），但不阻塞、
+// 不延迟页面加载。helper 缺失/失败都静默，页面已经用 fallback URL 正常加载。
+- (void)ensureDaemonInBackground {
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         const char *helper = "/var/jb/usr/bin/dsh-app-helper";
-        if (access(helper, X_OK) == 0) {
-            pid_t pid = -1;
-            char *const argv[] = { (char *)helper, NULL };
-            // helper 自身执行 setuid(0) + dsh-app-ctl ensure（幂等，已跑即返回）。
-            if (posix_spawn(&pid, helper, NULL, NULL, argv, environ) == 0 && pid > 0) {
-                int st = 0;
-                waitpid(pid, &st, 0);  // ensure 内部探活最多 ~8s，子线程等待不卡 UI
+        if (access(helper, X_OK) != 0) return;
+        pid_t pid = -1;
+        char *const argv[] = { (char *)helper, NULL };
+        // helper 自身执行 setuid(0) + dsh-app-ctl ensure（幂等，已跑即返回）。
+        // 关键：这里是 fire-and-forget —— 用 posix_spawn 后不 waitpid，
+        // 避免后台线程卡在 __wait4，也避免把 targetURL 赋值押在它之后。
+        if (posix_spawn(&pid, helper, NULL, NULL, argv, environ) != 0 || pid <= 0) return;
+        // 给 ensure 一点时间写 web-port 状态文件，再回主线程比对端口。
+        // 用 dispatch_after 而非 waitpid：不占线程、不阻塞任何队列。
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            typeof(self) self = weakSelf;
+            if (!self || self.degraded) return;
+            NSString *freshPort = [self readFile:kPortFile fallback:kDefaultPort];
+            NSString *curPort = self.targetURL.port ? [self.targetURL.port stringValue] : kDefaultPort;
+            if (![freshPort isEqualToString:curPort]) {
+                // daemon 选了不同端口：用真实端口重建 URL 并刷新页面。
+                self.targetURL = [self buildURL];
+                [self loadTarget];
             }
-        }
-        dispatch_async(dispatch_get_main_queue(), ^{
-            self.targetURL = [self buildURL];
-            [self loadTarget];
         });
     });
 }
@@ -135,17 +166,54 @@ static NSString *const kBridge = @"http://127.0.0.1:8091";
 
 #pragma mark - 降级通道（保证「不断」）
 - (void)degradeToSafari {
-    if (self.degraded) return;
-    self.degraded = YES;
+    if (self.degraded || self.attemptingDegrade) return;
+    // 【闪退修复 b】绝不把 nil 传给 initWithURL:。24.12 的 SIGABRT 就是这里。
+    // targetURL 已在 viewDidLoad 同步赋好；这里再筑一道 fallback 防线。
+    NSURL *u = self.targetURL ?: [self buildURL];
+    if (!u) return;  // 极端兜底：URL 为空就什么都不做，绝不 initWithURL:nil。
+    self.attemptingDegrade = YES;
     [self.watchdog invalidate];
     self.watchdog = nil;
-    SFSafariViewController *sf = [[SFSafariViewController alloc] initWithURL:self.targetURL];
-    sf.delegate = self;
-    if (@available(iOS 10.0, *)) {
-        sf.preferredBarTintColor = [UIColor colorWithRed:0.09 green:0.10 blue:0.12 alpha:1.0];
-        sf.preferredControlTintColor = [UIColor colorWithRed:0.20 green:0.78 blue:0.62 alpha:1.0];
+    // WebContent 崩溃回调可能从非主线程派发、也可能早到 view 还没上 window。
+    // 因此回主线程后轮询等待 window 就绪（最多 ~1s），成功后才 present，
+    // 避免 "view not in window hierarchy" 异常，也避免过早标记 degraded 导致黑屏。
+    [self presentSafariWithURL:u attempts:10];
+}
+
+- (void)presentSafariWithURL:(NSURL *)u attempts:(int)left {
+    if ([NSThread isMainThread]) {
+        if (self.degraded) return;
+        if (!self.view.window) {
+            if (left > 0) {
+                __weak typeof(self) weakSelf = self;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    [weakSelf presentSafariWithURL:u attempts:left - 1];
+                });
+            } else {
+                self.attemptingDegrade = NO;  // 给后续回调一次重试机会
+            }
+            return;
+        }
+        if (self.presentedViewController) {
+            self.attemptingDegrade = NO;
+            return;
+        }
+        self.degraded = YES;
+        self.attemptingDegrade = NO;
+        SFSafariViewController *sf = [[SFSafariViewController alloc] initWithURL:u];
+        sf.delegate = self;
+        if (@available(iOS 10.0, *)) {
+            sf.preferredBarTintColor = [UIColor colorWithRed:0.09 green:0.10 blue:0.12 alpha:1.0];
+            sf.preferredControlTintColor = [UIColor colorWithRed:0.20 green:0.78 blue:0.62 alpha:1.0];
+        }
+        [self presentViewController:sf animated:NO completion:nil];
+    } else {
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakSelf presentSafariWithURL:u attempts:left];
+        });
     }
-    [self presentViewController:sf animated:NO completion:nil];
 }
 - (void)safariViewControllerDidFinish:(SFSafariViewController *)c {
     [c dismissViewControllerAnimated:YES completion:nil];
@@ -209,53 +277,9 @@ static NSString *const kBridge = @"http://127.0.0.1:8091";
     [self presentViewController:ac animated:YES completion:nil];
 }
 
-#pragma mark - 悬浮进度胶囊（灵动岛之外的前台补充；数据与 HUD 同源）
-- (void)buildCapsule {
-    UIView *c = [[UIView alloc] initWithFrame:CGRectMake(16, 8, self.view.bounds.size.width - 74, 40)];
-    c.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    c.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.55];
-    c.layer.cornerRadius = 20;
-    c.hidden = YES;
-    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(14, 0, c.bounds.size.width - 28, 40)];
-    l.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    l.textColor = [UIColor colorWithRed:0.20 green:0.78 blue:0.62 alpha:1.0];
-    l.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-    l.textAlignment = NSTextAlignmentCenter;
-    l.lineBreakMode = NSLineBreakByTruncatingTail;
-    [c addSubview:l];
-    [self.view addSubview:c];
-    self.capsule = c;
-    self.capsuleLabel = l;
-    [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(pollBridge:)
-                                   userInfo:nil repeats:YES];
-    [self pollBridge:nil];
-}
-
-- (void)pollBridge:(NSTimer *)t {
-    NSString *u = [kBridge stringByAppendingString:@"/progress"];
-    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:u]
-        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:2.0];
-    __weak typeof(self) weakSelf = self;
-    [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
-        if (err || !data) return;
-        NSDictionary *top = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-        NSDictionary *s = top[@"snapshot"];
-        if (![s isKindOfClass:[NSDictionary class]]) s = top;
-        NSString *state = s[@"state"] ?: @"idle";
-        NSString *verb = s[@"verb"];
-        if (![verb isKindOfClass:[NSString class]] || !verb.length) verb = @"待命";
-        NSInteger step = [s[@"step"] respondsToSelector:@selector(integerValue)] ? [s[@"step"] integerValue] : 0;
-        NSInteger total = [s[@"total"] respondsToSelector:@selector(integerValue)] ? [s[@"total"] integerValue] : 0;
-        BOOL running = [state isEqualToString:@"running"] || [state isEqualToString:@"thinking"] || [state isEqualToString:@"paused"];
-        NSString *text = running
-            ? (total > 0 ? [NSString stringWithFormat:@"%@  ·  %ld/%ld", verb, (long)step, (long)total] : verb)
-            : nil;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            weakSelf.capsule.hidden = (text.length == 0);
-            weakSelf.capsuleLabel.text = text;
-        });
-    }] resume];
-}
+// +ios24.12.1：DSH 内部不再显示任何进度 HUD / 胶囊。
+// 进度唯一出口 = 灵动岛 SpringBoard 药丸（读 hud.json，see HUDOverlay.m）。
+// 原来的 buildCapsule / pollBridge 已移除，避免进度重复、也去掉一条轮询线程。
 
 #pragma mark - 设置入口（设置页里仍保留网页兜底与桥状态）
 - (void)buildSettingsButton {

@@ -7,9 +7,12 @@ Architecture: iphoneos-arm64
 Maintainer: Air-Devs <air2@localhost>
 Replaces: dev.airdevs.dsh-app
 Provides: dev.airdevs.dsh-app
-Description: DeepSeek Harness 手机版（APP + rc.3 引擎 + 全屏入口，单 deb）
- 一个 deb 装齐：DSH 0.2.2-rc.3 纯 JS 引擎树、SpringBoard .app、launchd
- 常驻 daemon、全屏 standalone Web Clip（FullScreen=true，无 Safari 栏）。
+Description: DeepSeek Harness 手机版（原生对话界面 + rc.3 引擎，单 deb）
+ 一个 deb 装齐：DSH 0.2.2-rc.3 纯 JS 引擎树、原生对话 App（1:1 复刻官方
+ Web UI）、SpringBoard .app、launchd 常驻 daemon、全屏 Web Clip 兜底。
+ +ios25 主界面改为完全原生：会话列表 / 对话气泡 / 思考 / 工具卡 / 审批 /
+ 计划 / 子智能体，走 TypERT RPC over /api；新会话页支持导入 DeepSeek
+ App 导出的 deepseek_data-*.zip（思考与图片一起迁入）。进度只上灵动岛。
  点桌面图标即用，不需要终端；插件、工作区、对话从本机 Harness host
  原样加载，与官方桌面 App 的形态一致。
  本版修复（rc.3 全屏加载链）：

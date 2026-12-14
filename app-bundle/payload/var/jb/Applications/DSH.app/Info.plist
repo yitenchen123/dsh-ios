@@ -17,21 +17,28 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.2.1-rc.5</string>
+	<string>0.3.0</string>
 	<key>CFBundleVersion</key>
-	<string>0.2.1-rc.5+ios18</string>
+	<string>0.3.0-rc.2+ios30</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
 	<key>CFBundleSupportedPlatforms</key>
-	<array><string>iPhoneOS</string></array>
+	<array>
+		<string>iPhoneOS</string>
+	</array>
 	<key>MinimumOSVersion</key>
 	<string>15.0</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIDeviceFamily</key>
-	<array><integer>1</integer><integer>2</integer></array>
+	<array>
+		<integer>1</integer>
+		<integer>2</integer>
+	</array>
 	<key>UIRequiredDeviceCapabilities</key>
-	<array><string>arm64</string></array>
+	<array>
+		<string>arm64</string>
+	</array>
 	<key>CFBundleIcons</key>
 	<dict>
 		<key>CFBundlePrimaryIcon</key>
@@ -47,7 +54,8 @@
 				<string>Icon60x60@2x.png</string>
 				<string>Icon60x60@3x.png</string>
 			</array>
-			<key>UIPrerenderedIcon</key><true/>
+			<key>UIPrerenderedIcon</key>
+			<true/>
 		</dict>
 	</dict>
 	<key>CFBundleIcons~ipad</key>
@@ -62,10 +70,10 @@
 				<string>Icon76x76@2x.png</string>
 				<string>Icon83.5x83.5@2x.png</string>
 			</array>
-			<key>UIPrerenderedIcon</key><true/>
+			<key>UIPrerenderedIcon</key>
+			<true/>
 		</dict>
 	</dict>
-	<!-- iOS 14+ launch screen: without it SpringBoard may letterbox the app. -->
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UIRequiresFullScreen</key>
@@ -92,11 +100,14 @@
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
-			<key>CFBundleURLName</key><string>dev.airdevs.dsh</string>
-			<key>CFBundleURLSchemes</key><array><string>dsh</string></array>
+			<key>CFBundleURLName</key>
+			<string>dev.airdevs.dsh</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>dsh</string>
+			</array>
 		</dict>
 	</array>
-	<!-- ATS: the Web UI is served from loopback over plain HTTP. -->
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
@@ -105,13 +116,17 @@
 		<dict>
 			<key>127.0.0.1</key>
 			<dict>
-				<key>NSExceptionAllowsInsecureHTTPLoads</key><true/>
-				<key>NSIncludesSubdomains</key><true/>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+				<key>NSIncludesSubdomains</key>
+				<true/>
 			</dict>
 			<key>localhost</key>
 			<dict>
-				<key>NSExceptionAllowsInsecureHTTPLoads</key><true/>
-				<key>NSIncludesSubdomains</key><true/>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+				<key>NSIncludesSubdomains</key>
+				<true/>
 			</dict>
 		</dict>
 	</dict>
@@ -121,5 +136,28 @@
 	<string>用于在 DSH 对话中拍照发送附件。</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>Default Configuration</string>
+					<key>UISceneDelegateClassName</key>
+					<string>DSHSceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>用于语音输入（SFSpeechRecognizer 录音）。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>用于把语音转成文字输入到 DSH。</string>
 </dict>
 </plist>
