@@ -31,6 +31,7 @@ targets:
       SWIFT_OBJC_BRIDGING_HEADER: app-bundle/native-ui/swift/DSHNativeApp-Bridging-Header.h
       SWIFT_OBJC_INTERFACE_HEADER_NAME: DSHNativeApp-Swift.h
       GENERATE_INFOPLIST_FILE: "NO"
+      ENABLE_USER_SCRIPT_SANDBOXING: "NO"
     sources:
       - path: app-bundle/native-ui/swift/DSHLiveBridge.swift
       - path: app-bundle/native-ui/main.m
@@ -52,6 +53,17 @@ targets:
       - path: app-bundle/native-ui/DSHRootVC.m
       - path: app-bundle/native-ui/swift/DSHLiveActivity.swift
     embeddedFrameworks: []
+    postBuildScripts:
+      - name: Install Info.plist
+        script: |
+          DEST="${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Info.plist"
+          if [ ! -f "$DEST" ]; then
+            cp "${SRCROOT}/app-bundle/payload/var/jb/Applications/DSH.app/Info.plist" "$DEST"
+          fi
+        inputFiles:
+          - "$(SRCROOT)/app-bundle/payload/var/jb/Applications/DSH.app/Info.plist"
+        outputFiles:
+          - "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Info.plist"
 
   DSHWidgetExtension:
     type: app-extension
@@ -63,6 +75,18 @@ targets:
       CODE_SIGN_ENTITLEMENTS: app-bundle/widget/entitlements.plist
       SWIFT_OBJC_BRIDGING_HEADER: app-bundle/native-ui/swift/DSHNativeApp-Bridging-Header.h
       GENERATE_INFOPLIST_FILE: "NO"
+      ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+    postBuildScripts:
+      - name: Install Info.plist
+        script: |
+          DEST="${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Info.plist"
+          if [ ! -f "$DEST" ]; then
+            cp "${SRCROOT}/app-bundle/widget/Info.plist" "$DEST"
+          fi
+        inputFiles:
+          - "$(SRCROOT)/app-bundle/widget/Info.plist"
+        outputFiles:
+          - "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Info.plist"
     sources:
       - path: app-bundle/native-ui/swift/DSHWidget.swift
       - path: app-bundle/native-ui/swift/DSHLiveActivity.swift

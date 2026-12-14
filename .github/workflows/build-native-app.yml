@@ -46,6 +46,7 @@ jobs:
             -target DSHWidgetExtension \
             -configuration Release \
             -sdk iphoneos \
+            INFOPLIST_FILE=app-bundle/widget/Info.plist \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             VALIDATE_PRODUCT=NO \
@@ -54,6 +55,7 @@ jobs:
             -target DSHNativeApp \
             -configuration Release \
             -sdk iphoneos \
+            INFOPLIST_FILE=app-bundle/payload/var/jb/Applications/DSH.app/Info.plist \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             VALIDATE_PRODUCT=NO \
