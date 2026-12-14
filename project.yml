@@ -30,6 +30,7 @@ targets:
       CODE_SIGN_ENTITLEMENTS: app-bundle/payload/var/jb/Applications/DSH.app/entitlements.plist
       SWIFT_OBJC_BRIDGING_HEADER: app-bundle/native-ui/swift/DSHNativeApp-Bridging-Header.h
       SWIFT_OBJC_INTERFACE_HEADER_NAME: DSHNativeApp-Swift.h
+      GENERATE_INFOPLIST_FILE: "NO"
     sources:
       - path: app-bundle/native-ui/swift/DSHLiveBridge.swift
       - path: app-bundle/native-ui/main.m
@@ -51,9 +52,6 @@ targets:
       - path: app-bundle/native-ui/DSHRootVC.m
       - path: app-bundle/native-ui/swift/DSHLiveActivity.swift
     embeddedFrameworks: []
-    dependencies:
-      - target: DSHWidgetExtension
-        embed: true
 
   DSHWidgetExtension:
     type: app-extension
@@ -64,6 +62,7 @@ targets:
       INFOPLIST_FILE: app-bundle/widget/Info.plist
       CODE_SIGN_ENTITLEMENTS: app-bundle/widget/entitlements.plist
       SWIFT_OBJC_BRIDGING_HEADER: app-bundle/native-ui/swift/DSHNativeApp-Bridging-Header.h
+      GENERATE_INFOPLIST_FILE: "NO"
     sources:
       - path: app-bundle/native-ui/swift/DSHWidget.swift
       - path: app-bundle/native-ui/swift/DSHLiveActivity.swift

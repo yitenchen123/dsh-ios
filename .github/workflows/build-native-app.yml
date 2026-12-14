@@ -40,10 +40,20 @@ jobs:
       - name: Build (device, signed ad-hoc via ldid later)
         run: |
           set -eux
+          # 分 target 构建：Widget 扩展不嵌入主 App（避免 ValidateEmbeddedBinary
+          # 依赖产物里的 Info.plist），Collect 阶段手动装进 PlugIns/ 并补齐 Info.plist。
           xcodebuild -project DSHNativeApp.xcodeproj \
-            -scheme DSHNativeApp \
+            -target DSHWidgetExtension \
             -configuration Release \
-            -destination 'generic/platform=iOS' \
+            -sdk iphoneos \
+            -derivedDataPath build/derived \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+          xcodebuild -project DSHNativeApp.xcodeproj \
+            -target DSHNativeApp \
+            -configuration Release \
+            -sdk iphoneos \
             -derivedDataPath build/derived \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -51,8 +61,16 @@ jobs:
       - name: Collect products and pseudosign
         run: |
           set -eux
-          APP="$(find build/derived/Build/Products -type d -name 'DSHNativeApp.app' | head -1)"
+          APP="$(find build -type d -name 'DSHNativeApp.app' | head -1)"
           test -n "$APP"
+          WAPP="$(find build -type d -name 'DSHWidgetExtension.appex' | head -1)"
+          test -n "$WAPP"
+          # Xcode 27 下 ProcessInfoPlistFile 未跑：显式把真实 Info.plist 放进产物
+          cp app-bundle/payload/var/jb/Applications/DSH.app/Info.plist "$APP/Info.plist"
+          cp app-bundle/widget/Info.plist "$WAPP/Info.plist"
+          mkdir -p "$APP/PlugIns"
+          rm -rf "$APP/PlugIns/DSHWidgetExtension.appex"
+          cp -R "$WAPP" "$APP/PlugIns/DSHWidgetExtension.appex"
           EMBED="app-bundle/gecko-kit/embed-kit"
           mkdir -p "$APP/Frameworks" "$APP/PlugIns"
           cp -R "$EMBED/Frameworks/." "$APP/Frameworks/"
