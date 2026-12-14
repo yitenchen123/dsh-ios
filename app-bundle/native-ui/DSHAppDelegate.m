@@ -21,10 +21,48 @@
 #import "DSHAppGroupStore.h"
 #import <AVFoundation/AVFoundation.h>
 
-#if __has_include("DSHNativeApp-Swift.h")
-#import "DSHNativeApp-Swift.h"
-#define DSH_HAS_SWIFT 1
-#endif
+// 用 ObjC runtime 调 Swift 的 DSHLiveBridge（@objc(DSHLiveBridge)）：
+// 不依赖生成的 -Swift.h 头文件，也不会在无 Swift 的本地交叉编译档链接失败。
+static void DSHLiveStart(NSString *title, NSString *verb, NSString *detail,
+                         NSInteger step, NSInteger total, NSString *state) {
+    Class cls = NSClassFromString(@"DSHLiveBridge");
+    if (cls == nil) return;
+    id shared = [cls performSelector:NSSelectorFromString(@"shared")];
+    if (shared == nil) return;
+    SEL sel = NSSelectorFromString(@"startOrUpdateWithTitle:verb:detail:step:total:state:");
+    NSMethodSignature *sig = [shared methodSignatureForSelector:sel];
+    if (sig == nil) return;
+    NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+    inv.target = shared; inv.selector = sel;
+    NSInteger s = step, t = total;
+    [inv setArgument:&title atIndex:2];
+    [inv setArgument:&verb atIndex:3];
+    [inv setArgument:&detail atIndex:4];
+    [inv setArgument:&s atIndex:5];
+    [inv setArgument:&t atIndex:6];
+    [inv setArgument:&state atIndex:7];
+    [inv invoke];
+}
+
+static void DSHLiveEnd(NSString *verb, NSString *detail,
+                       NSInteger step, NSInteger total, NSString *state) {
+    Class cls = NSClassFromString(@"DSHLiveBridge");
+    if (cls == nil) return;
+    id shared = [cls performSelector:NSSelectorFromString(@"shared")];
+    if (shared == nil) return;
+    SEL sel = NSSelectorFromString(@"endWithVerb:detail:step:total:state:");
+    NSMethodSignature *sig = [shared methodSignatureForSelector:sel];
+    if (sig == nil) return;
+    NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+    inv.target = shared; inv.selector = sel;
+    NSInteger s = step, t = total;
+    [inv setArgument:&verb atIndex:2];
+    [inv setArgument:&detail atIndex:3];
+    [inv setArgument:&s atIndex:4];
+    [inv setArgument:&t atIndex:5];
+    [inv setArgument:&state atIndex:6];
+    [inv invoke];
+}
 
 @implementation DSHAppDelegate
 
@@ -149,14 +187,11 @@ willConnectToSession:(UISceneSession *)session
         BOOL running = [state isEqualToString:@"running"] || [state isEqualToString:@"thinking"] || [state isEqualToString:@"paused"];
         dispatch_async(dispatch_get_main_queue(), ^{
             [self setAudioKeepAlive:running];
-#ifdef DSH_HAS_SWIFT
             if (running) {
-                [[DSHLiveBridge shared] startOrUpdateWithTitle:@"DSH 手机操控" verb:verb detail:detail
-                                                          step:step total:total state:state];
+                DSHLiveStart(@"DSH 手机操控", verb, detail, step, total, state);
             } else {
-                [[DSHLiveBridge shared] endWithVerb:verb detail:detail step:step total:total state:state];
+                DSHLiveEnd(verb, detail, step, total, state);
             }
-#endif
         });
     }] resume];
 }
