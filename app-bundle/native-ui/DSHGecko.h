@@ -32,6 +32,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// 同上，但外层包一层键盘避让容器（Gecko 自己不做键盘避让）。
 + (nullable UIViewController *)makeKeyboardWrappedViewControllerWithURL:(NSString *)url;
 
+/// 主界面形态（与 DSH 官方 App 一致）：全屏 Gecko 工作台，不带关闭按钮。
++ (nullable UIViewController *)makeMainViewControllerWithURL:(NSString *)url;
+
 @end
 
 NS_ASSUME_NONNULL_END

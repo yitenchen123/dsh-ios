@@ -19,6 +19,7 @@ typedef const char *(*DSHVersionFn)(void);
 
 @interface DSHGeckoKeyboardContainerVC : UIViewController
 @property (nonatomic, strong) UIViewController *content;
+@property (nonatomic, assign) BOOL showsCloseButton;
 @end
 
 @implementation DSHGecko
@@ -106,6 +107,16 @@ typedef const char *(*DSHVersionFn)(void);
     if (vc == nil) return nil;
     DSHGeckoKeyboardContainerVC *box = [[DSHGeckoKeyboardContainerVC alloc] init];
     box.content = vc;
+    box.showsCloseButton = YES;
+    return box;
+}
+
++ (UIViewController *)makeMainViewControllerWithURL:(NSString *)url {
+    UIViewController *vc = [self makeViewControllerWithURL:url];
+    if (vc == nil) return nil;
+    DSHGeckoKeyboardContainerVC *box = [[DSHGeckoKeyboardContainerVC alloc] init];
+    box.content = vc;
+    box.showsCloseButton = NO;   // 主界面没有原生下层，不显示 ✕
     return box;
 }
 
@@ -117,6 +128,13 @@ typedef const char *(*DSHVersionFn)(void);
     CGFloat _keyboardInset;
     NSString *_lastBgHex;
     NSTimer *_bgTimer;
+}
+
+- (instancetype)init {
+    if ((self = [super init])) {
+        _showsCloseButton = YES;
+    }
+    return self;
 }
 
 - (void)viewDidLoad {
@@ -146,7 +164,8 @@ typedef const char *(*DSHVersionFn)(void);
                                               userInfo:nil repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:_bgTimer forMode:NSRunLoopCommonModes];
 
-    // 关闭按钮：Gecko 是 modal 呈现，必须留一个回退出口（否则只能杀 App）。
+    // 关闭按钮：仅设置页等二级入口需要（主界面形态 showsCloseButton=NO）。
+    if (!self.showsCloseButton) return;
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
     [close setTitle:@"✕" forState:UIControlStateNormal];
     close.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];

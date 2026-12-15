@@ -612,11 +612,25 @@ if [ "$VTAG" = "ios24.12" ] || [ "$VTAG" = "ios24.12.1" ]; then
 fi
 
 if [ "$VTAG" = "ios25" ] || [ "$VTAG" = "ios30" ]; then
-  sec "7g) +ios25 原生对话界面（1:1 复刻 DSH Web UI）+ 导入 + Live Activity"
+  sec "7g) 官方 App 形态（自启内核 + 全屏 Gecko 工作台）+ 导入 + Live Activity"
   NU="$HERE/../app-bundle/native-ui"
-  # 根控制器 = 原生会话列表（不再是 WKWebView）
-  grep -qF 'DSHSessionListVC' "$NU/DSHAppDelegate.m" && ok "根控制器 = DSHSessionListVC 原生会话列表" || bad "根控制器非原生会话列表"
-  grep -qF '[[DSHWebVC alloc] init]' "$NU/DSHAppDelegate.m" && bad "仍用 WKWebView 主界面" || ok "主界面已脱离 WKWebView"
+  if [ "$VTAG" = "ios30" ]; then
+    # +ios30：对齐 twoyears666/dsh-ios 的官方 App 体验：
+    # 启动遮罩 → 自动拉起内核并探活 → 就绪后全屏 Gecko 工作台（无原生会话列表）；
+    # 回前台自动重建视图，内核不在则自动重启；失败周期重试。
+    for needle in 'DSHBootVC' 'makeMainViewControllerWithURL' 'ensureDaemonInBackground' \
+                  'probeStatus' 'foregroundCheck' 'presentMainGecko' 'auto'; do
+      grep -qF "$needle" "$NU/DSHAppDelegate.m" && ok "官方 App 形态源码含 $needle" || bad "官方 App 形态源码缺 $needle"
+    done
+    grep -qF 'makeMainViewControllerWithURL' "$NU/DSHGecko.m" && ok "Gecko 主界面形态（无关闭按钮）就位" || bad "Gecko 缺主界面形态"
+    grep -qF 'DSHSessionListVC' "$NU/DSHAppDelegate.m" && bad "根控制器仍是原生会话列表（非官方 App 形态）" || ok "根控制器不是原生会话列表"
+    grep -qF 'DSHTransport shared] ensureDaemonInBackground' "$NU/DSHAppDelegate.m" && ok "App 启动自动 ensure 内核" || bad "缺自启动 ensure"
+    [ -f "$X/var/jb/usr/bin/dsh-app-helper" ] && ok "setuid helper 随包（App 自启动内核通道）" || bad "缺 dsh-app-helper"
+  else
+    # 根控制器 = 原生会话列表（不再是 WKWebView）
+    grep -qF 'DSHSessionListVC' "$NU/DSHAppDelegate.m" && ok "根控制器 = DSHSessionListVC 原生会话列表" || bad "根控制器非原生会话列表"
+    grep -qF '[[DSHWebVC alloc] init]' "$NU/DSHAppDelegate.m" && bad "仍用 WKWebView 主界面" || ok "主界面已脱离 WKWebView"
+  fi
   # 原生网络层：握手 / 一元 RPC / WS 流 / 会话领域
   for needle in 'DSHRpcClient' 'DSHStreamClient' 'DSHSessionStore' 'client-request' \
                 'interactions=answer' 'remote.mux' 'session/list' 'session/page' \

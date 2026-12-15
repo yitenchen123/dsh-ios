@@ -18,5 +18,9 @@
 - (NSString *)token;
 - (NSURL *)baseURL;             // http://127.0.0.1:<port>
 - (NSURL *)rootURLWithToken;    // http://127.0.0.1:<port>/?token=<token>
+/// 裸 socket 探活：带 token GET /?token=...，返回 HTTP 状态码（200/303 = 就绪，
+/// 401 = 未授权，-1 = 连不上/超时）。不依赖 NSURLSession 的连接池与缓存，
+/// 与 twoyears666/dsh-ios 的 DSHProbeStatus 同思路。
+- (NSInteger)probeStatus;
 - (void)ensureDaemonInBackground;
 @end
