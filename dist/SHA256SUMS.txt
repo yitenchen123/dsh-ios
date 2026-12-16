@@ -330,5 +330,5 @@ c21c84efbbab551b70a90516034a96aff74ad019068a9f855e8eb63dda54caa0  ../bundles/dsh
 # 扩展需 CI (macos-15 + xcodegen + xcodebuild) 编译回填 PlugIns 后才随包下发。
 69e3fe549d909a1d00881cd781a04cf75cd079ea3418d8c435e152b15b50e570  dev.airdevs.dsh_0.2.2-rc.3+ios25_iphoneos-arm64.deb
 
-# --- +ios30：DSH 0.3.0-rc.2 引擎 + 内嵌 Gecko + 原生 Live Activity（无 SpringBoard HUD） ---
-f284268bd566595ddeba32850aca6fb6ff04f0530f83dc8547df461907528558  dev.airdevs.dsh_0.3.0-rc.2+ios30_iphoneos-arm64.deb
+# --- +ios30：DSH 0.3.0-rc.2 引擎 + Node v24.24.0 + 内嵌 Gecko + 原生 Live Activity（无 SpringBoard HUD） ---
+fede6ce712e82d888d4e8c4aea9c5e48d62fe43fbf19b7aae0ca9e3328a46291  dev.airdevs.dsh_0.3.0-rc.2+ios30_iphoneos-arm64.deb

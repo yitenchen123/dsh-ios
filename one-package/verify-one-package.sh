@@ -619,7 +619,8 @@ if [ "$VTAG" = "ios25" ] || [ "$VTAG" = "ios30" ]; then
     # 启动遮罩 → 自动拉起内核并探活 → 就绪后全屏 Gecko 工作台（无原生会话列表）；
     # 回前台自动重建视图，内核不在则自动重启；失败周期重试。
     for needle in 'DSHBootVC' 'makeMainViewControllerWithURL' 'ensureDaemonInBackground' \
-                  'probeStatus' 'foregroundCheck' 'presentMainGecko' 'auto'; do
+                  'probeStatus' 'foregroundCheck' 'presentMainGecko' \
+                  'sceneDidBecomeActive' 'manualRetry'; do
       grep -qF "$needle" "$NU/DSHAppDelegate.m" && ok "官方 App 形态源码含 $needle" || bad "官方 App 形态源码缺 $needle"
     done
     grep -qF 'makeMainViewControllerWithURL' "$NU/DSHGecko.m" && ok "Gecko 主界面形态（无关闭按钮）就位" || bad "Gecko 缺主界面形态"

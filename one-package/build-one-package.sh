@@ -509,13 +509,15 @@ s = open(p, encoding='utf-8').read()
 extra = ""
 if tag == "ios30":
     extra = """ * 引擎升级到 DSH 0.3.0-rc.2（含 dsh-cua / dsh-computer-use「操作电脑」
-   能力包），为 DeepSeek V4 提供宿主；Node 24 的 --expose-internals 回退
-   补丁让无原生 addon 的 iOS 也能正常启动；鉴权 token 兼容新包
-   dsh-host-authentication-token；
- * 内嵌 Gecko 渲染层：越狱 App 里 WKWebView 起不了 WebContent XPC，改用
-   随包下发的 GeckoView/GeckoShell + Reynard Helper 扩展（jb_ptrace_jit
-   给引擎进程开 JIT），App 内直接全屏打开 DSH Web 工作台，右上角 ✕ 可退出；
- * 原生对话界面继续保留（会话/思考/工具卡/审批/计划/子智能体）；
+   能力包），为 DeepSeek V4 提供宿主；内置 Node.js 升级到 v24.24.0
+   （标准 V8 JIT，满足引擎 engines.node ^24.22.3）；Node 24 的
+   --expose-internals 回退补丁让无原生 addon 的 iOS 也能启动；鉴权
+   token 兼容新包 dsh-host-authentication-token；
+ * 内嵌 Gecko 渲染层 + DSH 官方 App 形态：越狱 App 里 WKWebView 起不了
+   WebContent XPC，改用随包下发的 GeckoView/GeckoShell + Reynard Helper
+   扩展（jb_ptrace_jit 给引擎进程开 JIT）；启动显示启动遮罩并自动拉起
+   内核，裸 socket 探活就绪后全屏进入 DSH Web 工作台；回前台自动重建
+   视图/自愈，失败周期自动重试；launchd 常驻保证退后台继续运行；
  * 去掉注入 SpringBoard 的 HUD 药丸插件（不再挡视野）：进度改由 App 原生
    Live Activity / 灵动岛与锁屏实时显示（ActivityKit + DSHWidgetExtension），
    升级时自动清理旧 dsh-ios-hud.dylib / plist；App 退后台以静音音频保活
