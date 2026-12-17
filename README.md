@@ -11,11 +11,11 @@
 **当前推荐档位是 `+ios24.12.1` 正式版**（修复 24.12 的点开即闪退 + 进度只上灵动岛 + 操控彻底真人化，完整保留 24.11 全屏 WebView / 动态端口 / 无书签与 24.12 主动拉起 / 终端复用），
 详见下方「正式版 +ios24.12.1」章节与 `one-package/README.md`。
 
-> **最新实验档 `+ios30`（0.3.0-rc.2 引擎 + 内嵌 Gecko + 原生灵动岛进度）**：
-> `dev.airdevs.dsh_0.3.0-rc.2+ios30_iphoneos-arm64.deb`。
-> ① 引擎升级到 DSH **0.3.0-rc.2**（含 `dsh-cua` / `dsh-computer-use`「操作电脑」能力包）；
-> ② 原生 App 内嵌 **Gecko** 渲染层（GeckoView / GeckoShell / Reynard Helper + `jb_ptrace_jit`），
-> 越狱手签 App 不再受 WKWebView WebContent XPC 限制，App 内全屏打开 DSH Web 工作台，右上角 ✕ 退出；
+> **最新实验档 `+ios30`（0.3.0-rc.4 引擎 + Node v24.24.0 + 内嵌 Gecko 官方 App 形态 + 原生灵动岛进度）**：
+> `dev.airdevs.dsh_0.3.0-rc.4+ios30_iphoneos-arm64.deb`。
+> ① 引擎升级到 DSH **0.3.0-rc.4**（含 `dsh-cua` / `dsh-computer-use`「操作电脑」能力包），内置 Node.js **v24.24.0**（标准 V8 JIT，满足 `^24.22.3`）；
+> ② 原生 App 对齐 **DSH 官方 App 形态**：启动遮罩 → 自动拉起内核并 socket 探活 → 就绪后全屏进入内嵌 **Gecko**
+> （GeckoView / GeckoShell / Reynard Helper + `jb_ptrace_jit`）的 Web 工作台；回前台自动重建/自愈，失败周期重试；
 > ③ **移除注入 SpringBoard 的 HUD 药丸插件**（不再挡视野），进度改由 App 原生 **Live Activity / 灵动岛**
 > 实时显示（ActivityKit + `DSHWidgetExtension`），App 退后台用静音音频保活持续刷新；升级自动清理旧 HUD。
 

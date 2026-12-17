@@ -332,3 +332,6 @@ c21c84efbbab551b70a90516034a96aff74ad019068a9f855e8eb63dda54caa0  ../bundles/dsh
 
 # --- +ios30：DSH 0.3.0-rc.2 引擎 + Node v24.24.0 + 内嵌 Gecko + 原生 Live Activity（无 SpringBoard HUD） ---
 fede6ce712e82d888d4e8c4aea9c5e48d62fe43fbf19b7aae0ca9e3328a46291  dev.airdevs.dsh_0.3.0-rc.2+ios30_iphoneos-arm64.deb
+
+# --- +ios30：DSH 0.3.0-rc.4 最新引擎 + Node v24.24.0 + 内嵌 Gecko 官方 App 形态 + 原生灵动岛（无 HUD） ---
+727c0cb2c144195b15652087d29a8aba50d2c842fb5fc7c89478c3f8b1483bce  dev.airdevs.dsh_0.3.0-rc.4+ios30_iphoneos-arm64.deb

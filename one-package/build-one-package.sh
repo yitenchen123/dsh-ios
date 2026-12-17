@@ -502,13 +502,13 @@ fi
 # 从当前 HEAD 重新构建 +ios18 能 1:1 复现当时的历史产物。
 case "$TAG" in ios24.1|ios24.2|ios24.3|ios24.4|ios24.5|ios24.6|ios24.7|ios24.8|ios24.9|ios24.10|ios24.11|ios24.12|ios30) ;; *) skip_changelog=1 ;; esac
 if [ "${skip_changelog:-0}" != "1" ]; then
-    python3 - "$STAGE/DEBIAN/control" "$TAG" <<'PY'
+    python3 - "$STAGE/DEBIAN/control" "$TAG" "$KVER" <<'PY'
 import sys
-p, tag = sys.argv[1:3]
+p, tag, kver = sys.argv[1:4]
 s = open(p, encoding='utf-8').read()
 extra = ""
 if tag == "ios30":
-    extra = """ * 引擎升级到 DSH 0.3.0-rc.2（含 dsh-cua / dsh-computer-use「操作电脑」
+    extra = (""" * 引擎升级到 DSH %s（含 dsh-cua / dsh-computer-use「操作电脑」
    能力包），为 DeepSeek V4 提供宿主；内置 Node.js 升级到 v24.24.0
    （标准 V8 JIT，满足引擎 engines.node ^24.22.3）；Node 24 的
    --expose-internals 回退补丁让无原生 addon 的 iOS 也能启动；鉴权
@@ -522,7 +522,7 @@ if tag == "ios30":
    Live Activity / 灵动岛与锁屏实时显示（ActivityKit + DSHWidgetExtension），
    升级时自动清理旧 dsh-ios-hud.dylib / plist；App 退后台以静音音频保活
    持续刷新进度；装完无需 respring，建议重启 App 一次。
-"""
+""" % kver)
 if tag == "ios24.12":
     extra = """ * 像官方桌面端那样：点开 App 即主动拉起 DSH 引擎 —— 原生 App 启动时
    调用包内 setuid helper 执行幂等的 dsh-app-ctl ensure，daemon 没跑才
@@ -706,8 +706,8 @@ i = s.index('\nHomepage:')
 s = s[:i] + '\n' + block.rstrip('\n') + s[i:]
 if tag == "ios30":
     s = s.replace("（原生对话界面 + rc.3 引擎，单 deb）",
-                  "（原生界面 + 内嵌 Gecko + 0.3.0-rc.2 引擎，单 deb）")
-    s = s.replace("DSH 0.2.2-rc.3 纯 JS 引擎树", "DSH 0.3.0-rc.2 纯 JS 引擎树")
+                  "（原生界面 + 内嵌 Gecko + %s 引擎，单 deb）" % kver)
+    s = s.replace("DSH 0.2.2-rc.3 纯 JS 引擎树", "DSH %s 纯 JS 引擎树" % kver)
     s = s.replace("进度只上灵动岛。", "进度只上原生灵动岛。")
 open(p, 'w', encoding='utf-8').write(s)
 PY

@@ -214,7 +214,7 @@ for U in "$JB/usr/bin/uicache" "$JB/bin/uicache" /usr/bin/uicache; do
 done
 
 
-echo "DeepSeek Harness 单包：DSH 0.3.0-rc.2 + 原生 App（内嵌 Gecko Web UI）已就绪。"
+echo "DeepSeek Harness 单包：DSH 引擎 + 原生 App（内嵌 Gecko Web UI）已就绪。"
 echo "  +ios24.11：桌面只有随 deb 安装的原生 App —— 打开即全屏加载 DSH 官方 Web UI，"
 echo "  观感与官方桌面端一致（无浏览器控件）；原生层若起不来会自动退回系统浏览器，绝不白屏。"
 echo "  网页工作台 / 工作区 / 会话 / 插件全部保留；端口动态分配（3080 冲突自动递增），"
