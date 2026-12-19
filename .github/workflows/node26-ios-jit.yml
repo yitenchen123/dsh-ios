@@ -1,0 +1,169 @@
+name: node26-ios-jit (APRR / standard MAP_JIT)
+
+# 把 nodejs/node v26.x（默认 v26.15.1，26 线最新）交叉编译成 jailbroken
+# iOS arm64 的独立 CLI 可执行文件（标准 V8 MAP_JIT，DSH_APRR=1）。
+#
+# 与 node24-ios-jit 的关系：同一套 exp/node24 源码补丁与 10 项 JIT
+# entitlements；仅 Node 源码版本不同。check-anchors 用 DRUMBRAKE=0
+# 跳过 DrumBrake 专用锚点（标准 JIT 版不打那套补丁）。
+#
+# 实验产物：编译成功 ≠ 在 A11 / iOS 16.7.15 上可跑（真机验证方式不变）。
+# 本 workflow 只产出独立 node 二进制，不改 dist/*.deb。
+
+on:
+  workflow_dispatch:
+    inputs:
+      node_ref:
+        description: "Node git tag to build"
+        default: "v26.15.1"
+      apr:
+        description: "Target has APRR (A11). 1 = skip pre-APRR W^X patches (default). 0 = apply them (A9/A10 only)."
+        default: "1"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-26 # arm64 host；macos-15 2026-12 长期排队不调度
+    timeout-minutes: 360
+    env:
+      NODE_REF: ${{ github.event.inputs.node_ref || 'v26.15.1' }}
+      IOS_MIN: "15.0"
+      DSH_APRR: ${{ github.event.inputs.apr || '1' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: exp/node24
+
+      - name: Pin Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Clone Node ${{ env.NODE_REF }}
+        run: |
+          set -euxo pipefail
+          git clone --depth 1 --branch "$NODE_REF" https://github.com/nodejs/node.git node-src
+          grep -E "NODE_(MAJOR|MINOR|PATCH)" node-src/src/node_version.h | head -3
+
+      - name: Anchor self-check
+        run: |
+          set -euxo pipefail
+          SRC_DIR="$GITHUB_WORKSPACE/node-src" NODE_REF="$NODE_REF" DRUMBRAKE=0 \
+            sh node24/scripts/check-anchors.sh
+
+      - name: Toolchain + SDK info
+        run: |
+          set -euxo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          clang --version
+          brew list ldid >/dev/null 2>&1 || brew install ldid
+          brew list ccache >/dev/null 2>&1 || brew install ccache
+
+      - name: ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-node26-jit-${{ env.NODE_REF }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-node26-jit-${{ env.NODE_REF }}-
+            ccache-node26-jit-
+
+      - name: iOS source fixups (APRR guard = ${{ env.DSH_APRR }})
+        run: |
+          set -euxo pipefail
+          echo "DSH_APRR=$DSH_APRR (1 = A11, keep standard MAP_JIT)"
+          DSH_APRR="$DSH_APRR" bash node24/scripts/ios-source-fixups.sh node-src
+
+      - name: Configure (iphoneos-arm64, min iOS ${{ env.IOS_MIN }})
+        working-directory: node-src
+        run: |
+          set -euxo pipefail
+          export IPHONEOS_DEPLOYMENT_TARGET="$IOS_MIN"
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          export CCACHE_DIR="$HOME/.ccache"
+          export CCACHE_MAXSIZE=3G
+          export CC="ccache clang -arch arm64 -isysroot $SDK -miphoneos-version-min=$IOS_MIN"
+          export CXX="ccache clang++ -std=gnu++20 -arch arm64 -isysroot $SDK -miphoneos-version-min=$IOS_MIN"
+          export CC_host="ccache clang"
+          export CXX_host="ccache clang++ -std=gnu++20"
+          export LDFLAGS="-arch arm64 -isysroot $SDK -miphoneos-version-min=$IOS_MIN"
+          export GYP_DEFINES="target_arch=arm64 host_arch=arm64 host_os=mac target_os=ios"
+          python3 configure \
+            --dest-os=ios \
+            --dest-cpu=arm64 \
+            --cross-compiling \
+            --with-intl=small-icu \
+            --without-npm \
+            --without-node-snapshot \
+            --without-node-code-cache \
+            --without-inspector \
+            --openssl-no-asm
+          echo "=== configure done ==="
+
+      - name: Build
+        working-directory: node-src
+        run: |
+          set -uxo pipefail
+          export CCACHE_DIR="$HOME/.ccache"
+          ccache -z >/dev/null 2>&1 || true
+          set +e
+          make -j"$(sysctl -n hw.ncpu)" 2>&1 | tee build.log
+          rc=${PIPESTATUS[0]}
+          echo "make rc=$rc"
+          set -e
+          ccache -s 2>/dev/null | head -20 || true
+          if [ "$rc" -ne 0 ]; then
+            echo "=== BUILD FAILED — error lines ==="
+            grep -nE "error:|fatal error|Error [0-9]|\*\*\* |ld: |Undefined symbols|clang: error" build.log \
+              | grep -viE "no newline|Wnewline-eof|#warning|gethostuuid|_GLIBCXX" | tail -60
+            exit 1
+          fi
+          ls -la out/Release/node
+
+      - name: Verify Mach-O + version + sign with 10-item entitlements
+        working-directory: node-src
+        run: |
+          set -euxo pipefail
+          file out/Release/node
+          otool -hv out/Release/node | grep -i ARM64 || true
+          otool -l out/Release/node | grep -A4 -E "LC_BUILD_VERSION|LC_VERSION_MIN_IPHONEOS" || true
+          V=$(strings out/Release/node | grep -m1 -oE '^v26\.[0-9]+\.[0-9]+$')
+          echo "binary version: $V"
+          [ "$V" = "$NODE_REF" ] || { echo "FAIL: binary version $V != $NODE_REF"; exit 1; }
+          cp "$GITHUB_WORKSPACE/node24/payload/ent.plist" ent.plist
+          ldid -Sent.plist out/Release/node
+          ldid -e out/Release/node | grep -c -E 'allow-jit|allow-unsigned-executable-memory|dynamic-codesigning' | tee jit-count.txt
+          N=$(cat jit-count.txt)
+          [ "$N" -ge 3 ] || { echo "FAIL: JIT entitlements < 3"; exit 1; }
+          otool -l out/Release/node | grep -A2 LC_CODE_SIGNATURE || true
+          echo "size: $(stat -f%z out/Release/node) bytes"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: node26-ios-jit-${{ env.NODE_REF }}
+          path: |
+            node-src/out/Release/node
+            node-src/ent.plist
+            node-src/jit-count.txt
+          if-no-files-found: error
+
+      - name: Publish to Release draft + SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: node-src
+        run: |
+          set -euxo pipefail
+          OUT="node-${NODE_REF}-iphoneos-arm64-jit"
+          cp out/Release/node "$OUT"
+          shasum -a 256 "$OUT" > "$OUT.sha256"
+          cat "$OUT.sha256"
+          gh release view node26-exp -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create node26-exp -R "$GITHUB_REPOSITORY" \
+                 --title "Node 26 iOS arm64 EXPERIMENTAL (A11 unverified)" \
+                 --notes "Self-compiled Node 26 for jailbroken iOS arm64. EXPERIMENTAL: not validated on A11 / iOS 16.7.15. Does NOT replace the stable packages." \
+                 --prerelease --draft
+          gh release upload node26-exp "$OUT" "$OUT.sha256" --clobber -R "$GITHUB_REPOSITORY" || true
