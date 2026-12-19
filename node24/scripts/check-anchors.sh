@@ -35,6 +35,9 @@ RAW="https://raw.githubusercontent.com/nodejs/node/${NODE_REF}"
 CACHE="/tmp/dsh-node24-anchors-${NODE_REF}"
 OFFLINE=0
 [ "${1:-}" = "--offline" ] && OFFLINE=1
+# DRUMBRAKE=0：标准 JIT 版编译（node26-ios-jit / node24-ios-jit）不跑
+# ios-source-fixups-drumbrake.sh，DrumBrake 专用锚点缺失不算阻断。
+DRUMBRAKE="${DRUMBRAKE:-1}"
 
 mkdir -p "$CACHE" 2>/dev/null || true
 
@@ -165,6 +168,13 @@ HIT=0; MISS=0
 while IFS="$(printf '\t')" read -r f a note; do
     [ -n "$f" ] || continue
     case "$f" in \#*) continue;; esac
+    if [ "$DRUMBRAKE" = "0" ]; then
+        case "$note" in
+            DrumBrake*|"arm64 interpreter"*)
+                printf '  [SKIP] %-58s | %s (DRUMBRAKE=0，标准 JIT 版不打此补丁)\n' "$f" "$note"
+                continue ;;
+        esac
+    fi
     out="$(resolve "$f")"
     if grep -Fq -- "$a" "$out" 2>/dev/null; then
         printf '  [HIT ] %-58s | %s\n' "$f" "$note"
