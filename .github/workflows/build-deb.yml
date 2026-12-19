@@ -137,7 +137,9 @@ jobs:
       - name: Verify deb (bundled Node / structure / patch chain)
         run: |
           set -euxo pipefail
-          DSH_IOS_TAG="$IOS_TAG" DSH_KERNEL_VERSION="$KVER" \
+          # 核验里的 verify-no-data-touch.sh 需要创建 /var/jb 符号链接，
+          # 以 root 运行（GitHub runner 有免密 sudo）。
+          sudo env "PATH=$PATH" "DSH_IOS_TAG=$IOS_TAG" "DSH_KERNEL_VERSION=$KVER" \
             sh one-package/verify-one-package.sh "$DEB_PATH"
           rm -rf /tmp/debverify && mkdir -p /tmp/debverify
           dpkg-deb -x "$DEB_PATH" /tmp/debverify
