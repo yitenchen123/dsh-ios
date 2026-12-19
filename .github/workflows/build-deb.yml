@@ -1,0 +1,184 @@
+name: build-deb (full iOS deb)
+
+# 在 CI 里构建完整单包 deb：
+#   * 内置 Node 二进制取自 Release node24-exp（默认 v24.24.0，即 24 线最新；
+#     由 node24-ios-jit workflow 交叉编译并签名）；
+#   * 引擎树按 @deepseek-ai/dsh@<dsh_version> 从 npm 安装并打全套 iOS 补丁；
+#   * Gecko embed-kit 按 build-native-app.yml 同一 URL 下载；
+#   * 全部断言通过后上传 deb + sha256 产物，并在 job summary 报告
+#     「包内 node 版本」与「上游 24 线最新版本」是否一致。
+#
+# workflow_dispatch 只能从默认分支（main）触发，故与 node24-*.yml 同策略：
+# workflow 文件在 main，源码显式 checkout ref（默认 fix/remote-main-fullscreen）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "源码分支/tag/commit（默认 fix/remote-main-fullscreen）"
+        default: "fix/remote-main-fullscreen"
+      node_ref:
+        description: "内置 Node iOS 版本（需已在 Release node24-exp 有对应 asset）"
+        default: "v24.24.0"
+      dsh_version:
+        description: "DSH 引擎版本（npm @deepseek-ai/dsh@<version>）"
+        default: "0.3.0-rc.4"
+      ios_tag:
+        description: "包版本标签（DSH_IOS_TAG）"
+        default: "ios30"
+      kernel_version:
+        description: "包 Version 前缀（DSH_KERNEL_VERSION）"
+        default: "0.3.0-rc.4"
+  push:
+    paths:
+      - '.github/workflows/build-deb.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      REF: ${{ github.event.inputs.ref || 'fix/remote-main-fullscreen' }}
+      NODE_REF: ${{ github.event.inputs.node_ref || 'v24.24.0' }}
+      DSH_VER: ${{ github.event.inputs.dsh_version || '0.3.0-rc.4' }}
+      IOS_TAG: ${{ github.event.inputs.ios_tag || 'ios30' }}
+      KVER: ${{ github.event.inputs.kernel_version || '0.3.0-rc.4' }}
+      REPO: yitenchen123/dsh-ios
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || 'fix/remote-main-fullscreen' }}
+
+      - name: Pin Node 24 for build-time patch scripts
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Toolchain check
+        run: |
+          set -euxo pipefail
+          git rev-parse HEAD
+          node --version
+          python3 --version
+          dpkg-deb --version | head -1
+          sha256sum --version | head -1
+
+      - name: Download Node ${{ env.NODE_REF }} iOS arm64 binary
+        run: |
+          set -euxo pipefail
+          mkdir -p bundles /tmp/node-dl
+          BASE="https://github.com/${REPO}/releases/download/node24-exp"
+          OUT="node-${NODE_REF}-iphoneos-arm64-jit"
+          curl -fsSL --retry 3 -o "bundles/$OUT" "$BASE/$OUT"
+          curl -fsSL --retry 3 -o "/tmp/node-dl/$OUT.sha256" "$BASE/$OUT.sha256"
+          (cd bundles && sha256sum -c "/tmp/node-dl/$OUT.sha256")
+          MAGIC=$(od -An -tx1 -N4 "bundles/$OUT" | tr -d ' \n')
+          [ "$MAGIC" = "cffaedfe" ] || { echo "not arm64 Mach-O: $MAGIC" >&2; exit 1; }
+          V=$(strings "bundles/$OUT" | grep -m1 -oE '^v2[0-9]+\.[0-9]+\.[0-9]+$')
+          [ "$V" = "$NODE_REF" ] || { echo "binary version $V != $NODE_REF" >&2; exit 1; }
+          ls -la "bundles/$OUT"
+
+      - name: Download Gecko embed-kit
+        run: |
+          set -euxo pipefail
+          mkdir -p app-bundle/gecko-kit
+          URL="https://github.com/twoyears666/gecko-shell/releases/download/embed-kit/embed-kit.zip"
+          if ! curl -sSL --retry 3 --fail -o /tmp/embed-kit.zip "$URL"; then
+            curl -sSL --retry 3 --fail -o /tmp/embed-kit.zip "https://gh-proxy.com/$URL"
+          fi
+          unzip -q -o /tmp/embed-kit.zip -d app-bundle/gecko-kit
+          test -d app-bundle/gecko-kit/embed-kit/Frameworks/GeckoView.framework
+          test -d "app-bundle/gecko-kit/embed-kit/PlugIns/Reynard Helper.appex"
+          cat app-bundle/gecko-kit/embed-kit/GIT_SHA || true
+
+      - name: Prepare DSH ${{ env.DSH_VER }} engine tree (npm + iOS shims)
+        run: |
+          set -euxo pipefail
+          WORK="$PWD/.build/npm-work"
+          ENGINE="$PWD/.build/engine"
+          rm -rf "$WORK" "$ENGINE"
+          mkdir -p "$WORK" "$ENGINE"
+          cd "$WORK"
+          printf '{"name":"dsh-ios-bundle","private":true,"version":"1.0.0"}\n' > package.json
+          npm install --omit=optional --no-audit --no-fund --loglevel=error "@deepseek-ai/dsh@${DSH_VER}"
+          NM="$WORK/node_modules"
+          cp "$GITHUB_WORKSPACE/shims/node-addon-require-builtin__lib__index.js" \
+             "$NM/node-addon-require-builtin/lib/index.js"
+          cp "$GITHUB_WORKSPACE/shims/node-addon-system__lib__flock.js" \
+             "$NM/@deepseek-ai/node-addon-system/lib/flock.js"
+          find "$NM" -type f \( -name '*.node' -o -name '*.d.ts' -o -name '*.map' -o -name '*.d.cts' -o -name '*.d.mts' \) -delete 2>/dev/null || true
+          find "$NM" -type d \( -name test -o -name tests -o -name __tests__ -o -name docs -o -name .github -o -name prebuilds \) -prune -exec rm -rf {} + 2>/dev/null || true
+          find "$NM" -type f \( -iname 'readme*' -o -iname 'changelog*' -o -iname '*.md' \) -delete 2>/dev/null || true
+          cd "$NM"
+          rm -rf ./@deepseek-ai/node-addon-system-*-* ./@img ./@koromix ./sherpa-onnx-* ./node-pty 2>/dev/null || true
+          cd "$GITHUB_WORKSPACE"
+          mv "$NM" "$ENGINE/node_modules"
+          [ "$(find "$ENGINE/node_modules" -name '*.node' | wc -l)" -eq 0 ] || {
+            echo "engine tree still contains .node addons" >&2; exit 1; }
+          du -sh "$ENGINE/node_modules"
+
+      - name: Build full deb
+        run: |
+          set -euxo pipefail
+          OUT="dist/dev.airdevs.dsh_${KVER}+${IOS_TAG}_iphoneos-arm64.deb"
+          NODE_IOS_BIN="$PWD/bundles/node-${NODE_REF}-iphoneos-arm64-jit" \
+          DSH_IOS_TAG="$IOS_TAG" \
+          DSH_KERNEL_VERSION="$KVER" \
+            sh one-package/build-one-package.sh \
+              "$PWD/.build/engine" \
+              app-bundle/payload \
+              "$OUT"
+          sha256sum "$OUT" | tee "$OUT.sha256"
+          echo "DEB_PATH=$OUT" >> "$GITHUB_ENV"
+
+      - name: Verify deb (bundled Node / structure / patch chain)
+        run: |
+          set -euxo pipefail
+          DSH_IOS_TAG="$IOS_TAG" DSH_KERNEL_VERSION="$KVER" \
+            sh one-package/verify-one-package.sh "$DEB_PATH"
+          rm -rf /tmp/debverify && mkdir -p /tmp/debverify
+          dpkg-deb -x "$DEB_PATH" /tmp/debverify
+          BIN=/tmp/debverify/var/jb/usr/lib/dsh/bin/node
+          SRC="bundles/node-${NODE_REF}-iphoneos-arm64-jit"
+          test "$(sha256sum "$BIN" | cut -d' ' -f1)" = "$(sha256sum "$SRC" | cut -d' ' -f1)"
+          BV=$(strings "$BIN" | grep -m1 -oE '^v2[0-9]+\.[0-9]+\.[0-9]+$')
+          test "$BV" = "$NODE_REF"
+          echo "bundled node: $BV"
+          echo "DEB_VERSION=$(dpkg-deb -f "$DEB_PATH" Version)" >> "$GITHUB_ENV"
+
+      - name: Check bundled Node against latest upstream Node 24
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json, os, urllib.request
+          node_ref = os.environ["NODE_REF"]
+          data = json.load(urllib.request.urlopen("https://nodejs.org/dist/index.json"))
+          v24 = [x["version"] for x in data if x["version"].startswith("v24.")]
+          latest24 = v24[0]
+          latest_all = data[0]["version"]
+          status = "YES" if node_ref == latest24 else "NO"
+          lines = [
+            "## Full deb build",
+            f"- deb: `{os.environ['DEB_PATH']}`",
+            f"- version: `{os.environ['DEB_VERSION']}`",
+            f"- bundled node: `{node_ref}`",
+            f"- latest upstream Node 24: `{latest24}`",
+            f"- bundled node is latest Node 24: **{status}**",
+            f"- latest upstream Node overall: `{latest_all}` (no iOS binary built in node24-exp)",
+          ]
+          print("\n".join(lines))
+          open("node-report.txt", "w").write("\n".join(lines) + "\n")
+          PY
+
+      - name: Upload deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-deb-${{ env.IOS_TAG }}-node${{ env.NODE_REF }}
+          path: |
+            ${{ env.DEB_PATH }}
+            ${{ env.DEB_PATH }}.sha256
+            node-report.txt
+          if-no-files-found: error
