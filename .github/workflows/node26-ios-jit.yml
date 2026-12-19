@@ -11,6 +11,9 @@ name: node26-ios-jit (APRR / standard MAP_JIT)
 # 本 workflow 只产出独立 node 二进制，不改 dist/*.deb。
 
 on:
+  push:
+    paths:
+      - '.github/workflows/node26-ios-jit.yml'
   workflow_dispatch:
     inputs:
       node_ref:
