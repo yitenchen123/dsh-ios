@@ -32,7 +32,9 @@ jobs:
     timeout-minutes: 360
     env:
       NODE_REF: ${{ github.event.inputs.node_ref || 'v26.15.1' }}
-      IOS_MIN: "15.0"
+      # Node 26 源码使用 libc++ C++20 浮点 std::to_chars（iOS 16.3+）等
+      # API；目标机 iOS 16.7.15（iPhone X / A11）满足。Node 24 仍可 min 15.0。
+      IOS_MIN: "16.4"
       DSH_APRR: ${{ github.event.inputs.apr || '1' }}
     steps:
       - uses: actions/checkout@v4
