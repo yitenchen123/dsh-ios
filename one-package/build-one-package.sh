@@ -271,6 +271,21 @@ node --check "$SP" || { echo "构建中止：session-persistence-jsonl 语法错
 node --check "$DP" || { echo "构建中止：directory-picker-auto 语法错误" >&2; exit 1; }
 echo "    会话默认压缩=none（兼容明文 .jsonl）、iOS 目录选择器=browse（纯 JS）"
 
+echo "==> [7b/6] 会话校验 / SQLite 压缩 Worker 改主线程（A11 nowasm 下 new Worker 会重新开 JIT 导致 SIGSEGV/SIGBUS）"
+node "$HERE/apply_session_worker_main_thread_patch.cjs" "$NM" || exit 1
+SPW="$NM/@deepseek-ai/dsh-session-persistence-jsonl/lib/worker-main-thread.cjs"
+[ -f "$SPW" ] || { echo "构建中止：session 校验主线程模块未派生" >&2; exit 1; }
+grep -q '__DSH_IOS_MAIN_THREAD_WORKER__' "$SP" || { echo "构建中止：session 校验仍走 Worker" >&2; exit 1; }
+! grep -q 'new Worker(entry, options)' "$SP" || { echo "构建中止：session 校验仍残留 Worker 启动" >&2; exit 1; }
+for f in "@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js" \
+         "@deepseek-ai/dsh-session-persistence-jsonl/lib/worker-main-thread.cjs" \
+         "@deepseek-ai/dsh-session-persistence-sqlite/lib/index.js" \
+         "@deepseek-ai/dsh-session-persistence-sqlite/lib/worker-main-thread.cjs"; do
+    [ -f "$NM/$f" ] || continue
+    node --check "$NM/$f" || { echo "构建中止：$f 语法错误" >&2; exit 1; }
+done
+echo "    会话校验与 SQLite 压缩已在主线程执行"
+
 # 0.3.0 起 dsh-app-boot 无条件 require 原生 addon（node-addon-require-builtin，
 # 只有 macOS/Linux/Windows .node）。iOS 用 --expose-internals 回退到内建 require。
 if [ -f "$NM/@deepseek-ai/dsh-app-boot/lib/index.js" ]; then
