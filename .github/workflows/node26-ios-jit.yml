@@ -135,7 +135,7 @@ jobs:
           file out/Release/node
           otool -hv out/Release/node | grep -i ARM64 || true
           otool -l out/Release/node | grep -A4 -E "LC_BUILD_VERSION|LC_VERSION_MIN_IPHONEOS" || true
-          V=$(strings out/Release/node | grep -m1 -oE '^v26\.[0-9]+\.[0-9]+$')
+          V=$(strings out/Release/node | awk '/^v26\.[0-9]+\.[0-9]+$/{if(!v)v=$0} END{print v}')
           echo "binary version: $V"
           [ "$V" = "$NODE_REF" ] || { echo "FAIL: binary version $V != $NODE_REF"; exit 1; }
           cp "$GITHUB_WORKSPACE/node24/payload/ent.plist" ent.plist
