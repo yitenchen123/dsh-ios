@@ -187,3 +187,5 @@ jobs:
           if-no-files-found: error
 
 # 2026-12-20: 重新打包（App CoreImage 崩溃规避 + rootless 自启 helper 修复）
+
+# 2026-12-20: 修复 rc.4 会话校验 Worker 在 A11 nowasm 下进工作台崩溃，重建 deb
