@@ -185,3 +185,5 @@ jobs:
             ${{ env.DEB_PATH }}.sha256
             node-report.txt
           if-no-files-found: error
+
+# 2026-12-20: 重新打包（App CoreImage 崩溃规避 + rootless 自启 helper 修复）
