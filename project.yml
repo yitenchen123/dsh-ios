@@ -52,6 +52,9 @@ targets:
       - path: app-bundle/native-ui/DSHGecko.m
       - path: app-bundle/native-ui/DSHRootVC.m
       - path: app-bundle/native-ui/swift/DSHLiveActivity.swift
+    dependencies:
+      - sdk: CoreImage.framework
+      - sdk: Metal.framework
     embeddedFrameworks: []
 
   DSHWidgetExtension:

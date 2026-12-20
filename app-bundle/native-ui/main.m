@@ -4,6 +4,8 @@
 
 int main(int argc, char *argv[]) {
     @autoreleasepool {
+        // 必须在 Gecko / XUL 加载前装好：避免键盘候选栏触发 CoreImage GLContext 崩溃
+        DSHInstallCoreImageMetalFallback();
         // 内嵌 Gecko（embed-kit）可用时：gsh_bootstrap → GeckoRuntime.main
         // → XRE_main（Firefox 主循环，**不会返回**）→ 内部调
         // UIApplicationMain(..., @"AppShellDelegate") → 系统按 Info.plist

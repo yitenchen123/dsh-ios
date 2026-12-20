@@ -14,7 +14,6 @@ int main(void) {
     if (setgid(0) != 0 || setuid(0) != 0) {
         return 78;
     }
-    execl("/var/jb/bin/sh", "sh", "-c",
-          "/var/jb/usr/bin/dsh-app-ctl ensure >/dev/null 2>&1", (char *)0);
+    execl("/var/jb/usr/bin/dsh-app-ctl", "dsh-app-ctl", "ensure", (char *)0);
     return 78;
 }

@@ -25,6 +25,44 @@
 #import "DSHWebVC.h"
 #import "DSHAppGroupStore.h"
 #import <AVFoundation/AVFoundation.h>
+#import <CoreImage/CoreImage.h>
+#import <Metal/Metal.h>
+#import <objc/runtime.h>
+
+// Gecko 加载后，系统键盘候选栏首次创建 CoreImage 的 GL 上下文会在
+// CI::GLContext 里空指针崩溃（iOS 16 + 越狱环境）。把 CIContext 的
+// 默认创建路径切到 Metal，绕过出问题的 EAGL/GLContext 初始化。
+static IMP gDSHOriginalCIContextWithOptions = NULL;
+
+static CIContext *DSHMakeMetalCIContext(id self, SEL _cmd, NSDictionary *options) {
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    if (device != nil) {
+        NSDictionary *opts = [options isKindOfClass:[NSDictionary class]] ? options : @{};
+        CIContext *ctx = [CIContext contextWithMTLDevice:device options:opts];
+        if (ctx != nil) {
+            return ctx;
+        }
+    }
+    if (gDSHOriginalCIContextWithOptions != NULL) {
+        return ((CIContext *(*)(id, SEL, NSDictionary *))gDSHOriginalCIContextWithOptions)(self, _cmd, options);
+    }
+    return nil;
+}
+
+void DSHInstallCoreImageMetalFallback(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        Class cls = NSClassFromString(@"CIContext");
+        if (cls == Nil) {
+            return;
+        }
+        Method m = class_getClassMethod(cls, @selector(contextWithOptions:));
+        if (m == NULL) {
+            return;
+        }
+        gDSHOriginalCIContextWithOptions = method_setImplementation(m, (IMP)DSHMakeMetalCIContext);
+    });
+}
 
 // 用 ObjC runtime 调 Swift 的 DSHLiveBridge（@objc(DSHLiveBridge)）：
 // 不依赖生成的 -Swift.h 头文件，也不会在无 Swift 的本地交叉编译档链接失败。
