@@ -1,0 +1,528 @@
+From 5deae93fdb5eaf710e4c6f7a38adb743b84f9195 Mon Sep 17 00:00:00 2001
+From: DSH Fix <noreply@example.com>
+Date: Sun, 20 Dec 2026 22:20:32 +0800
+Subject: [PATCH] fix(ios): allow iOS 16 to reach the Mac PhoneRunner XCTest
+ route
+
+CoreDevice/RemotePairing requires iOS 17+. Keep buildAvailable tied to the native component and report coreDeviceSupported separately, so iOS 16 can open the phone connection page, see why CoreDevice is unavailable, and enable the XCTest enhancement with a Mac PhoneRunner.
+---
+ app/ios/Runner/IOSPhoneLink.swift             | 20 +++++++++++++++----
+ app/ios/Runner/IOSPhoneRunner.swift           | 11 +++++++++-
+ app/lib/l10n/app_en.arb                       |  1 +
+ app/lib/l10n/app_es.arb                       |  1 +
+ app/lib/l10n/app_ja.arb                       |  1 +
+ app/lib/l10n/app_ko.arb                       |  1 +
+ app/lib/l10n/app_ru.arb                       |  1 +
+ app/lib/l10n/app_zh.arb                       |  1 +
+ app/lib/l10n/gen/app_localizations.dart       |  7 +++++++
+ app/lib/l10n/gen/app_localizations_en.dart    |  1 +
+ app/lib/l10n/gen/app_localizations_es.dart    |  1 +
+ app/lib/l10n/gen/app_localizations_ja.dart    |  1 +
+ app/lib/l10n/gen/app_localizations_ko.dart    |  1 +
+ app/lib/l10n/gen/app_localizations_ru.dart    |  1 +
+ app/lib/l10n/gen/app_localizations_zh.dart    |  1 +
+ app/lib/l10n/parts/ios_en.arb                 |  1 +
+ app/lib/l10n/parts/ios_es.arb                 |  1 +
+ app/lib/l10n/parts/ios_ja.arb                 |  1 +
+ app/lib/l10n/parts/ios_ko.arb                 |  1 +
+ app/lib/l10n/parts/ios_ru.arb                 |  1 +
+ app/lib/l10n/parts/ios_zh.arb                 |  1 +
+ app/lib/phone/ios_phone_link.dart             |  8 +++++++-
+ app/lib/ui/phone/ios_phone_link_section.dart  | 13 ++++++++++++
+ .../phone/ios_phone_link_section_test.dart    | 19 +++++++++++++++++-
+ docs/guide/zh/04-phone-control.md             |  2 +-
+ tooling/ios/phone-control/UI-CONTRACT.md      |  3 ++-
+ tooling/ios/phone-self-runner/README.md       |  2 +-
+ 27 files changed, 93 insertions(+), 10 deletions(-)
+
+diff --git a/app/ios/Runner/IOSPhoneLink.swift b/app/ios/Runner/IOSPhoneLink.swift
+index 9c79312..42d2f3a 100644
+--- a/app/ios/Runner/IOSPhoneLink.swift
++++ b/app/ios/Runner/IOSPhoneLink.swift
+@@ -33,6 +33,12 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
+   var enabled: Bool { defaults.bool(forKey: "dsh.ios.phone.link.enabled") }
+   var isPreparing: Bool { operationID != nil }
+   var xctestEnabled: Bool { defaults.bool(forKey: "dsh.ios.phone.xctest.enabled") }
++  /// Remote Pairing / CoreDevice services only exist on iOS 17 and later.
++  /// iOS 16 keeps the build reachable for the Mac PhoneRunner (XCTest) route.
++  var coreDeviceSupported: Bool {
++    if #available(iOS 17.0, *) { return true }
++    return false
++  }
+   var appRoutes: [String: String] { defaults.dictionary(forKey: "dsh.ios.phone.app-routes") as? [String: String] ?? [:] }
+   private var foreground: Bool {
+     UIApplication.shared.applicationState == .active && UIApplication.shared.isProtectedDataAvailable
+@@ -69,11 +75,16 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
+   }
+ 
+   func status() -> [String: Any] {
+-    let available: Bool
+-    if #available(iOS 17.0, *) { available = core.isAvailable } else { available = false }
++    let coreSupported = coreDeviceSupported
++    // buildAvailable means the native component is present in this build. On
++    // iOS 16 CoreDevice is unavailable, but the Mac PhoneRunner / XCTest route
++    // is still selectable, so the section must not disappear.
++    let available = core.isAvailable
+     return [
+       "schema": 1, "enabled": enabled, "buildAvailable": available,
+-      "defaultBackend": "coredevice", "xctestEnabled": xctestEnabled, "appRoutes": appRoutes,
++      "coreDeviceSupported": coreSupported,
++      "defaultBackend": coreSupported ? "coredevice" : "xctest",
++      "xctestEnabled": xctestEnabled, "appRoutes": appRoutes,
+       "pairing": pairing.status(), "legacyPairingNeedsMigration": legacyPresent,
+       "connection": core.state, "connected": core.isReady, "lastCheck": lastCheck,
+       "ddiCache": cache.status(preferredVariant: neededDDIVariant), "operationPending": operationID != nil, "progress": progress,
+@@ -129,6 +140,7 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
+         defaults.set(false, forKey: "dsh.ios.phone.link.enabled")
+         cancelOperation(); invalidate(); reply(answer(true)); emit(); return
+       }
++      guard coreDeviceSupported else { reply(answer(false, code: "ERR_PHONE_CORE_IOS17_REQUIRED")); return }
+       begin(reply) { [weak self] id in
+         guard let self else { return ["ok": false, "code": "ERR_PHONE_CANCELLED"] }
+         let allowed = await self.ask(title: "启用这台手机的开发者连接？",
+@@ -148,7 +160,7 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
+       begin(reply) { [weak self] id in
+         guard let self else { return ["ok": false, "code": "ERR_PHONE_CANCELLED"] }
+         let allowed = await self.ask(title: "启用 XCTest 增强？",
+-          message: "需要另外安装并签名 PhoneRunner。它能提供元素树；部分应用可能要求重新登录或拒绝使用。默认仍是 CoreDevice，可在应用规则中选择。",
++          message: "需要另外安装并签名 PhoneRunner。它能提供元素树；部分应用可能要求重新登录或拒绝使用。默认仍是 CoreDevice，可在应用规则中选择。iOS 16 需在 Mac 上用 tooling/ios/phone-runner.sh 启动 PhoneRunner。",
+           choices: [("enable", "启用增强"), ("cancel", "取消")])
+         guard allowed == "enable", self.current(id), self.foreground else { return self.answer(false, code: "ERR_PHONE_CANCELLED") }
+         self.invalidate(); self.defaults.set(true, forKey: "dsh.ios.phone.xctest.enabled")
+diff --git a/app/ios/Runner/IOSPhoneRunner.swift b/app/ios/Runner/IOSPhoneRunner.swift
+index 89626de..1f424ac 100644
+--- a/app/ios/Runner/IOSPhoneRunner.swift
++++ b/app/ios/Runner/IOSPhoneRunner.swift
+@@ -12,6 +12,12 @@ final class IOSPhoneRunner {
+     "手机操控没有运行，所以这一步没有执行。请告诉用户：先在 Mac 上运行 tooling/ios/phone-runner.sh，让手机操控的测试进程跑起来，再重试。不要自动反复重试。"
+   static let coreStopUnconfirmed =
+     "ERR_PHONE_STOP_UNCONFIRMED：开发者连接的清理尚未确认，不能继续操控或切换到 XCTest。请告诉用户：彻底关闭 DSH Go 后重新打开，再由用户发起；不要自动重试。"
++  /// The on-device CoreDevice stack needs Remote Pairing / RSD (iOS 17+).
++  /// On iOS 16 only the Mac PhoneRunner (XCTest) route is selectable.
++  static var coreDeviceSupported: Bool {
++    if #available(iOS 17.0, *) { return true }
++    return false
++  }
+ 
+   private typealias Endpoint = PhoneRunnerEndpoint
+ 
+@@ -180,6 +186,9 @@ final class IOSPhoneRunner {
+     let preference = explicitApp.flatMap { link.appRoutes[$0] }
+     let mustCore = preference == "coredevice"
+     let mustXCTest = preference == "xctest"
++    if mustCore, !Self.coreDeviceSupported {
++      return .failure("CoreDevice 需要 iOS 17 或更高版本；请改用 XCTest 增强，或清除这个应用的 CoreDevice 专用规则。")
++    }
+     let chooseXCTest = mustXCTest || ((requiresObservation || method == .screen) && lastRoute == .xctest)
+     guard !chooseXCTest || link.xctestEnabled else { return .failure("XCTest 增强已关闭，没有启动或调用运行器。") }
+     guard !mustCore || link.enabled else { return .failure("这个应用固定使用 CoreDevice，但本机连接已关闭。") }
+@@ -207,7 +216,7 @@ final class IOSPhoneRunner {
+     }
+     progress(.connecting)
+ 
+-    if !chooseXCTest, link.enabled {
++    if !chooseXCTest, link.enabled, Self.coreDeviceSupported {
+       // A new backend cannot race an owner whose teardown is still unknown.
+       selfRunner.stop(ownerID: ownerID)
+       let stopDeadline = Date().addingTimeInterval(12)
+diff --git a/app/lib/l10n/app_en.arb b/app/lib/l10n/app_en.arb
+index 413137e..6a4e16b 100644
+--- a/app/lib/l10n/app_en.arb
++++ b/app/lib/l10n/app_en.arb
+@@ -5017,6 +5017,7 @@
+   "iosPhoneLinkTitle": "On-device connection",
+   "iosPhoneLinkIntro": "Reads the screen, taps, and types via this iPhone's developer services—no computer needed. Turn on Developer Mode and connect LocalDevVPN first.\n\nApprove each task once for up to 30 minutes; pause anytime.",
+   "iosPhoneLinkUnavailable": "Needs iOS 17 or later.",
++  "iosPhoneLinkIos16Hint": "iOS 16 cannot use on-device CoreDevice. Start PhoneRunner on a Mac with tooling/ios/phone-runner.sh, then turn on XCTest enhancement below.",
+   "iosPhoneLinkStepPairing": "Import a pairing record",
+   "iosPhoneLinkPairingHint": "A remote pairing file (.plist) made on a Mac or Windows computer",
+   "iosPhoneLinkPairingDevice": "Kept on this phone",
+diff --git a/app/lib/l10n/app_es.arb b/app/lib/l10n/app_es.arb
+index 8ee4e7a..d0f2bd1 100644
+--- a/app/lib/l10n/app_es.arb
++++ b/app/lib/l10n/app_es.arb
+@@ -5017,6 +5017,7 @@
+   "iosPhoneLinkTitle": "Conexión local",
+   "iosPhoneLinkIntro": "Lee la pantalla, toca y escribe mediante los servicios de desarrollador de este iPhone, sin depender de un equipo. Activa primero el Modo de desarrollador y conecta LocalDevVPN.\n\nCada tarea se autoriza una vez hasta por 30 minutos y puedes pausarla en cualquier momento.",
+   "iosPhoneLinkUnavailable": "Requiere iOS 17 o posterior.",
++  "iosPhoneLinkIos16Hint": "En iOS 16 no se puede usar la conexión CoreDevice local. Inicia PhoneRunner en un Mac con tooling/ios/phone-runner.sh y activa la mejora XCTest de abajo.",
+   "iosPhoneLinkStepPairing": "Importar credencial de emparejamiento",
+   "iosPhoneLinkPairingHint": "Archivo de emparejamiento remoto (.plist) generado en un equipo Mac o Windows",
+   "iosPhoneLinkPairingDevice": "Guardada en este teléfono",
+diff --git a/app/lib/l10n/app_ja.arb b/app/lib/l10n/app_ja.arb
+index 3e6af84..8facfb6 100644
+--- a/app/lib/l10n/app_ja.arb
++++ b/app/lib/l10n/app_ja.arb
+@@ -5017,6 +5017,7 @@
+   "iosPhoneLinkTitle": "端末内接続",
+   "iosPhoneLinkIntro": "このiPhoneの開発者サービスを使って画面読み取り・タップ・入力を行います（PC常時接続は不要）。先にデベロッパモードを有効にし、LocalDevVPNを接続してください。\n\nタスクごとに初回承認が必要で、1回あたり最大30分、いつでも一時停止できます。",
+   "iosPhoneLinkUnavailable": "iOS 17以降が必要です。",
++  "iosPhoneLinkIos16Hint": "iOS 16 では本体の CoreDevice 直結は使えません。Mac で tooling/ios/phone-runner.sh を実行して PhoneRunner を起動し、下の XCTest 拡張をオンにしてください。",
+   "iosPhoneLinkStepPairing": "ペアリング認証情報をインポート",
+   "iosPhoneLinkPairingHint": "MacまたはWindows PCで作成したリモートペアリングファイル（.plist）",
+   "iosPhoneLinkPairingDevice": "このiPhoneに保存済み",
+diff --git a/app/lib/l10n/app_ko.arb b/app/lib/l10n/app_ko.arb
+index 52ba709..f75562f 100644
+--- a/app/lib/l10n/app_ko.arb
++++ b/app/lib/l10n/app_ko.arb
+@@ -5017,6 +5017,7 @@
+   "iosPhoneLinkTitle": "온디바이스 연결",
+   "iosPhoneLinkIntro": "컴퓨터에 계속 연결하지 않고도 이 iPhone의 개발자 서비스를 통해 화면 읽기, 탭, 입력을 수행해요. 먼저 개발자 모드를 켜고 LocalDevVPN에 연결해 주세요.\n\n작업당 처음 한 번만 승인하면 최대 30분 동안 사용할 수 있으며 언제든 일시 중지할 수 있어요.",
+   "iosPhoneLinkUnavailable": "iOS 17 이상이 필요해요.",
++  "iosPhoneLinkIos16Hint": "iOS 16에서는 이 기기의 CoreDevice 직접 연결을 사용할 수 없습니다. Mac에서 tooling/ios/phone-runner.sh로 PhoneRunner를 실행한 뒤 아래 XCTest 확장을 켜세요.",
+   "iosPhoneLinkStepPairing": "페어링 자격 증명 가져오기",
+   "iosPhoneLinkPairingHint": "Mac 또는 Windows 컴퓨터에서 생성한 원격 페어링 파일(.plist)",
+   "iosPhoneLinkPairingDevice": "이 기기에 저장",
+diff --git a/app/lib/l10n/app_ru.arb b/app/lib/l10n/app_ru.arb
+index c85af3d..b26151c 100644
+--- a/app/lib/l10n/app_ru.arb
++++ b/app/lib/l10n/app_ru.arb
+@@ -5017,6 +5017,7 @@
+   "iosPhoneLinkTitle": "Локальное подключение",
+   "iosPhoneLinkIntro": "Читает экран, нажимает и вводит текст через службы разработчика этого iPhone — компьютер не нужен. Сначала включите «Режим разработчика» и подключите LocalDevVPN.\n\nКаждая задача подтверждается один раз на срок до 30 минут, в любой момент можно поставить на паузу.",
+   "iosPhoneLinkUnavailable": "Требуется iOS 17 или новее.",
++  "iosPhoneLinkIos16Hint": "В iOS 16 нельзя использовать локальное подключение CoreDevice. Запустите PhoneRunner на Mac через tooling/ios/phone-runner.sh, затем включите XCTest-расширение ниже.",
+   "iosPhoneLinkStepPairing": "Импорт файла сопряжения",
+   "iosPhoneLinkPairingHint": "Файл удалённого сопряжения (.plist), созданный на Mac или Windows",
+   "iosPhoneLinkPairingDevice": "Сохранить на этом телефоне",
+diff --git a/app/lib/l10n/app_zh.arb b/app/lib/l10n/app_zh.arb
+index ea961a4..a8fceec 100644
+--- a/app/lib/l10n/app_zh.arb
++++ b/app/lib/l10n/app_zh.arb
+@@ -10239,6 +10239,7 @@
+   "iosPhoneLinkTitle": "本机连接",
+   "iosPhoneLinkIntro": "通过本机开发者服务读屏、点按与输入，无需一直连电脑。请先开启开发者模式，并接通 LocalDevVPN。\n\n每个任务首次授权一次，单次最长 30 分钟，可随时暂停。",
+   "iosPhoneLinkUnavailable": "需要 iOS 17 或更高版本。",
++  "iosPhoneLinkIos16Hint": "iOS 16 不能使用本机 CoreDevice 直连。可在 Mac 上用 tooling/ios/phone-runner.sh 启动 PhoneRunner，再开启下方 XCTest 增强。",
+   "iosPhoneLinkStepPairing": "导入配对凭据",
+   "iosPhoneLinkPairingHint": "用 Mac 或 Windows 电脑生成的远程配对文件（.plist）",
+   "iosPhoneLinkPairingDevice": "已记住在这台手机上",
+diff --git a/app/lib/l10n/gen/app_localizations.dart b/app/lib/l10n/gen/app_localizations.dart
+index 9d2ffc1..8eb0469 100644
+--- a/app/lib/l10n/gen/app_localizations.dart
++++ b/app/lib/l10n/gen/app_localizations.dart
+@@ -30227,6 +30227,13 @@ abstract class L10n {
+   /// **'需要 iOS 17 或更高版本。'**
+   String get iosPhoneLinkUnavailable;
+ 
++  /// No description provided for @iosPhoneLinkIos16Hint.
++  ///
++  /// In en, this message translates to:
++  /// **'iOS 16 cannot use on-device CoreDevice. Start PhoneRunner on a Mac with tooling/ios/phone-runner.sh, then turn on XCTest enhancement below.'**
++  String get iosPhoneLinkIos16Hint;
++
++
+   /// No description provided for @iosPhoneLinkStepPairing.
+   ///
+   /// In zh, this message translates to:
+diff --git a/app/lib/l10n/gen/app_localizations_en.dart b/app/lib/l10n/gen/app_localizations_en.dart
+index 6cc5551..828a9a9 100644
+--- a/app/lib/l10n/gen/app_localizations_en.dart
++++ b/app/lib/l10n/gen/app_localizations_en.dart
+@@ -17255,6 +17255,7 @@ class L10nEn extends L10n {
+ 
+   @override
+   String get iosPhoneLinkUnavailable => 'Needs iOS 17 or later.';
++  String get iosPhoneLinkIos16Hint => 'iOS 16 cannot use on-device CoreDevice. Start PhoneRunner on a Mac with tooling/ios/phone-runner.sh, then turn on XCTest enhancement below.';
+ 
+   @override
+   String get iosPhoneLinkStepPairing => 'Import a pairing record';
+diff --git a/app/lib/l10n/gen/app_localizations_es.dart b/app/lib/l10n/gen/app_localizations_es.dart
+index 2041aff..fd53ff9 100644
+--- a/app/lib/l10n/gen/app_localizations_es.dart
++++ b/app/lib/l10n/gen/app_localizations_es.dart
+@@ -17463,6 +17463,7 @@ class L10nEs extends L10n {
+ 
+   @override
+   String get iosPhoneLinkUnavailable => 'Requiere iOS 17 o posterior.';
++  String get iosPhoneLinkIos16Hint => 'En iOS 16 no se puede usar la conexión CoreDevice local. Inicia PhoneRunner en un Mac con tooling/ios/phone-runner.sh y activa la mejora XCTest de abajo.';
+ 
+   @override
+   String get iosPhoneLinkStepPairing => 'Importar credencial de emparejamiento';
+diff --git a/app/lib/l10n/gen/app_localizations_ja.dart b/app/lib/l10n/gen/app_localizations_ja.dart
+index e33a9d0..f9c4504 100644
+--- a/app/lib/l10n/gen/app_localizations_ja.dart
++++ b/app/lib/l10n/gen/app_localizations_ja.dart
+@@ -16504,6 +16504,7 @@ class L10nJa extends L10n {
+ 
+   @override
+   String get iosPhoneLinkUnavailable => 'iOS 17以降が必要です。';
++  String get iosPhoneLinkIos16Hint => 'iOS 16 では本体の CoreDevice 直結は使えません。Mac で tooling/ios/phone-runner.sh を実行して PhoneRunner を起動し、下の XCTest 拡張をオンにしてください。';
+ 
+   @override
+   String get iosPhoneLinkStepPairing => 'ペアリング認証情報をインポート';
+diff --git a/app/lib/l10n/gen/app_localizations_ko.dart b/app/lib/l10n/gen/app_localizations_ko.dart
+index aa92d5f..200d9e5 100644
+--- a/app/lib/l10n/gen/app_localizations_ko.dart
++++ b/app/lib/l10n/gen/app_localizations_ko.dart
+@@ -16534,6 +16534,7 @@ class L10nKo extends L10n {
+ 
+   @override
+   String get iosPhoneLinkUnavailable => 'iOS 17 이상이 필요해요.';
++  String get iosPhoneLinkIos16Hint => 'iOS 16에서는 이 기기의 CoreDevice 직접 연결을 사용할 수 없습니다. Mac에서 tooling/ios/phone-runner.sh로 PhoneRunner를 실행한 뒤 아래 XCTest 확장을 켜세요.';
+ 
+   @override
+   String get iosPhoneLinkStepPairing => '페어링 자격 증명 가져오기';
+diff --git a/app/lib/l10n/gen/app_localizations_ru.dart b/app/lib/l10n/gen/app_localizations_ru.dart
+index 21829f4..e4a65c9 100644
+--- a/app/lib/l10n/gen/app_localizations_ru.dart
++++ b/app/lib/l10n/gen/app_localizations_ru.dart
+@@ -18007,6 +18007,7 @@ class L10nRu extends L10n {
+ 
+   @override
+   String get iosPhoneLinkUnavailable => 'Требуется iOS 17 или новее.';
++  String get iosPhoneLinkIos16Hint => 'В iOS 16 нельзя использовать локальное подключение CoreDevice. Запустите PhoneRunner на Mac через tooling/ios/phone-runner.sh, затем включите XCTest-расширение ниже.';
+ 
+   @override
+   String get iosPhoneLinkStepPairing => 'Импорт файла сопряжения';
+diff --git a/app/lib/l10n/gen/app_localizations_zh.dart b/app/lib/l10n/gen/app_localizations_zh.dart
+index a2590cf..776d8d9 100644
+--- a/app/lib/l10n/gen/app_localizations_zh.dart
++++ b/app/lib/l10n/gen/app_localizations_zh.dart
+@@ -16464,6 +16464,7 @@ class L10nZh extends L10n {
+ 
+   @override
+   String get iosPhoneLinkUnavailable => '需要 iOS 17 或更高版本。';
++  String get iosPhoneLinkIos16Hint => 'iOS 16 不能使用本机 CoreDevice 直连。可在 Mac 上用 tooling/ios/phone-runner.sh 启动 PhoneRunner，再开启下方 XCTest 增强。';
+ 
+   @override
+   String get iosPhoneLinkStepPairing => '导入配对凭据';
+diff --git a/app/lib/l10n/parts/ios_en.arb b/app/lib/l10n/parts/ios_en.arb
+index 801615f..119d341 100644
+--- a/app/lib/l10n/parts/ios_en.arb
++++ b/app/lib/l10n/parts/ios_en.arb
+@@ -45,6 +45,7 @@
+   "iosPhoneLinkTitle": "On-device connection",
+   "iosPhoneLinkIntro": "Reads the screen, taps, and types via this iPhone's developer services—no computer needed. Turn on Developer Mode and connect LocalDevVPN first.\n\nApprove each task once for up to 30 minutes; pause anytime.",
+   "iosPhoneLinkUnavailable": "Needs iOS 17 or later.",
++  "iosPhoneLinkIos16Hint": "iOS 16 cannot use on-device CoreDevice. Start PhoneRunner on a Mac with tooling/ios/phone-runner.sh, then turn on XCTest enhancement below.",
+   "iosPhoneLinkStepPairing": "Import a pairing record",
+   "iosPhoneLinkPairingHint": "A remote pairing file (.plist) made on a Mac or Windows computer",
+   "iosPhoneLinkPairingDevice": "Kept on this phone",
+diff --git a/app/lib/l10n/parts/ios_es.arb b/app/lib/l10n/parts/ios_es.arb
+index 8489ca6..baae5dc 100644
+--- a/app/lib/l10n/parts/ios_es.arb
++++ b/app/lib/l10n/parts/ios_es.arb
+@@ -44,6 +44,7 @@
+   "iosPhoneLinkTitle": "Conexión local",
+   "iosPhoneLinkIntro": "Lee la pantalla, toca y escribe mediante los servicios de desarrollador de este iPhone, sin depender de un equipo. Activa primero el Modo de desarrollador y conecta LocalDevVPN.\n\nCada tarea se autoriza una vez hasta por 30 minutos y puedes pausarla en cualquier momento.",
+   "iosPhoneLinkUnavailable": "Requiere iOS 17 o posterior.",
++  "iosPhoneLinkIos16Hint": "En iOS 16 no se puede usar la conexión CoreDevice local. Inicia PhoneRunner en un Mac con tooling/ios/phone-runner.sh y activa la mejora XCTest de abajo.",
+   "iosPhoneLinkStepPairing": "Importar credencial de emparejamiento",
+   "iosPhoneLinkPairingHint": "Archivo de emparejamiento remoto (.plist) generado en un equipo Mac o Windows",
+   "iosPhoneLinkPairingDevice": "Guardada en este teléfono",
+diff --git a/app/lib/l10n/parts/ios_ja.arb b/app/lib/l10n/parts/ios_ja.arb
+index b1a8f11..7ea93d9 100644
+--- a/app/lib/l10n/parts/ios_ja.arb
++++ b/app/lib/l10n/parts/ios_ja.arb
+@@ -44,6 +44,7 @@
+   "iosPhoneLinkTitle": "端末内接続",
+   "iosPhoneLinkIntro": "このiPhoneの開発者サービスを使って画面読み取り・タップ・入力を行います（PC常時接続は不要）。先にデベロッパモードを有効にし、LocalDevVPNを接続してください。\n\nタスクごとに初回承認が必要で、1回あたり最大30分、いつでも一時停止できます。",
+   "iosPhoneLinkUnavailable": "iOS 17以降が必要です。",
++  "iosPhoneLinkIos16Hint": "iOS 16 では本体の CoreDevice 直結は使えません。Mac で tooling/ios/phone-runner.sh を実行して PhoneRunner を起動し、下の XCTest 拡張をオンにしてください。",
+   "iosPhoneLinkStepPairing": "ペアリング認証情報をインポート",
+   "iosPhoneLinkPairingHint": "MacまたはWindows PCで作成したリモートペアリングファイル（.plist）",
+   "iosPhoneLinkPairingDevice": "このiPhoneに保存済み",
+diff --git a/app/lib/l10n/parts/ios_ko.arb b/app/lib/l10n/parts/ios_ko.arb
+index 4ea5ff1..80da2f6 100644
+--- a/app/lib/l10n/parts/ios_ko.arb
++++ b/app/lib/l10n/parts/ios_ko.arb
+@@ -44,6 +44,7 @@
+   "iosPhoneLinkTitle": "온디바이스 연결",
+   "iosPhoneLinkIntro": "컴퓨터에 계속 연결하지 않고도 이 iPhone의 개발자 서비스를 통해 화면 읽기, 탭, 입력을 수행해요. 먼저 개발자 모드를 켜고 LocalDevVPN에 연결해 주세요.\n\n작업당 처음 한 번만 승인하면 최대 30분 동안 사용할 수 있으며 언제든 일시 중지할 수 있어요.",
+   "iosPhoneLinkUnavailable": "iOS 17 이상이 필요해요.",
++  "iosPhoneLinkIos16Hint": "iOS 16에서는 이 기기의 CoreDevice 직접 연결을 사용할 수 없습니다. Mac에서 tooling/ios/phone-runner.sh로 PhoneRunner를 실행한 뒤 아래 XCTest 확장을 켜세요.",
+   "iosPhoneLinkStepPairing": "페어링 자격 증명 가져오기",
+   "iosPhoneLinkPairingHint": "Mac 또는 Windows 컴퓨터에서 생성한 원격 페어링 파일(.plist)",
+   "iosPhoneLinkPairingDevice": "이 기기에 저장",
+diff --git a/app/lib/l10n/parts/ios_ru.arb b/app/lib/l10n/parts/ios_ru.arb
+index 11ca09d..b858e9c 100644
+--- a/app/lib/l10n/parts/ios_ru.arb
++++ b/app/lib/l10n/parts/ios_ru.arb
+@@ -44,6 +44,7 @@
+   "iosPhoneLinkTitle": "Локальное подключение",
+   "iosPhoneLinkIntro": "Читает экран, нажимает и вводит текст через службы разработчика этого iPhone — компьютер не нужен. Сначала включите «Режим разработчика» и подключите LocalDevVPN.\n\nКаждая задача подтверждается один раз на срок до 30 минут, в любой момент можно поставить на паузу.",
+   "iosPhoneLinkUnavailable": "Требуется iOS 17 или новее.",
++  "iosPhoneLinkIos16Hint": "В iOS 16 нельзя использовать локальное подключение CoreDevice. Запустите PhoneRunner на Mac через tooling/ios/phone-runner.sh, затем включите XCTest-расширение ниже.",
+   "iosPhoneLinkStepPairing": "Импорт файла сопряжения",
+   "iosPhoneLinkPairingHint": "Файл удалённого сопряжения (.plist), созданный на Mac или Windows",
+   "iosPhoneLinkPairingDevice": "Сохранить на этом телефоне",
+diff --git a/app/lib/l10n/parts/ios_zh.arb b/app/lib/l10n/parts/ios_zh.arb
+index 6bc7104..ed4e0bb 100644
+--- a/app/lib/l10n/parts/ios_zh.arb
++++ b/app/lib/l10n/parts/ios_zh.arb
+@@ -45,6 +45,7 @@
+   "iosPhoneLinkTitle": "本机连接",
+   "iosPhoneLinkIntro": "通过本机开发者服务读屏、点按与输入，无需一直连电脑。请先开启开发者模式，并接通 LocalDevVPN。\n\n每个任务首次授权一次，单次最长 30 分钟，可随时暂停。",
+   "iosPhoneLinkUnavailable": "需要 iOS 17 或更高版本。",
++  "iosPhoneLinkIos16Hint": "iOS 16 不能使用本机 CoreDevice 直连。可在 Mac 上用 tooling/ios/phone-runner.sh 启动 PhoneRunner，再开启下方 XCTest 增强。",
+   "iosPhoneLinkStepPairing": "导入配对凭据",
+   "iosPhoneLinkPairingHint": "用 Mac 或 Windows 电脑生成的远程配对文件（.plist）",
+   "iosPhoneLinkPairingDevice": "已记住在这台手机上",
+diff --git a/app/lib/phone/ios_phone_link.dart b/app/lib/phone/ios_phone_link.dart
+index f425608..df207d4 100644
+--- a/app/lib/phone/ios_phone_link.dart
++++ b/app/lib/phone/ios_phone_link.dart
+@@ -26,6 +26,7 @@ final class PhoneLinkStatus {
+     this.enabled = false,
+     this.xctestEnabled = false,
+     this.buildAvailable = false,
++    this.coreDeviceSupported = true,
+     this.pairingPresent = false,
+     this.storage = PhoneLinkStorage.none,
+     this.pairingCode = 'OK',
+@@ -55,9 +56,13 @@ final class PhoneLinkStatus {
+   /// The XCTest enhancement, a separate switch.
+   final bool xctestEnabled;
+ 
+-  /// This build has the native side and the phone runs iOS 17 or later. Not a connection.
++  /// This build contains the native phone connection component. Not a connection.
+   final bool buildAvailable;
+ 
++  /// CoreDevice on-device connection is available (iOS 17+). On iOS 16 the
++  /// build still allows the XCTest enhancement through a Mac PhoneRunner.
++  final bool coreDeviceSupported;
++
+   /// A record is there to use. Not that pairing has been verified.
+   final bool pairingPresent;
+   final PhoneLinkStorage storage;
+@@ -125,6 +130,7 @@ final class PhoneLinkStatus {
+       enabled: map['enabled'] == true,
+       xctestEnabled: map['xctestEnabled'] == true,
+       buildAvailable: map['buildAvailable'] == true,
++      coreDeviceSupported: map['coreDeviceSupported'] != false,
+       pairingPresent: pairing['present'] == true,
+       storage: PhoneLinkStorage.values.asNameMap()[pairing['storage']] ?? PhoneLinkStorage.unknown,
+       pairingCode: pairing['code'] as String? ?? 'OK',
+diff --git a/app/lib/ui/phone/ios_phone_link_section.dart b/app/lib/ui/phone/ios_phone_link_section.dart
+index 23ad5f5..2364574 100644
+--- a/app/lib/ui/phone/ios_phone_link_section.dart
++++ b/app/lib/ui/phone/ios_phone_link_section.dart
+@@ -106,6 +106,19 @@ class PhoneLinkSection extends ConsumerWidget {
+         children: [ListPageRow(icon: AppIcons.unsupported, title: l10n.iosPhoneLinkUnavailable, subtitleMaxLines: 2)],
+       );
+     }
++    if (!status.coreDeviceSupported) {
++      return ListPageCard(
++        title: l10n.iosPhoneLinkTitle,
++        children: [
++          ListPageRow(
++            icon: AppIcons.unsupported,
++            title: l10n.iosPhoneLinkUnavailable,
++            subtitle: l10n.iosPhoneLinkIos16Hint,
++            subtitleMaxLines: 5,
++          ),
++        ],
++      );
++    }
+ 
+     final paired = status.pairingPresent;
+     // The last connection never confirmed it closed: nothing connects again until the app restarts.
+diff --git a/app/test/phone/ios_phone_link_section_test.dart b/app/test/phone/ios_phone_link_section_test.dart
+index 2ed68d9..fbef780 100644
+--- a/app/test/phone/ios_phone_link_section_test.dart
++++ b/app/test/phone/ios_phone_link_section_test.dart
+@@ -64,6 +64,7 @@ class _Link implements PhoneLinkApi {
+ 
+ PhoneLinkStatus _status({
+   bool available = true,
++  bool coreDevice = true,
+   bool paired = false,
+   PhoneLinkStorage storage = PhoneLinkStorage.none,
+   bool enabled = false,
+@@ -79,6 +80,7 @@ PhoneLinkStatus _status({
+   PhoneLinkPhase phase = PhoneLinkPhase.idle,
+ }) => PhoneLinkStatus(
+   buildAvailable: available,
++  coreDeviceSupported: coreDevice,
+   pairingPresent: paired,
+   storage: storage,
+   enabled: enabled,
+@@ -130,7 +132,7 @@ void main() {
+     expect(find.text('连接正常，可读屏和打开应用；点按、滚动和输入需使用 XCTest 增强'), findsOneWidget);
+   }, variant: ios);
+ 
+-  testWidgets('an older iOS says what it needs and offers nothing else', (tester) async {
++  testWidgets('a build without the native component says what it needs and offers nothing else', (tester) async {
+     link = _Link(_status(available: false));
+     await show(tester);
+     expect(find.text('需要 iOS 17 或更高版本。'), findsOneWidget);
+@@ -138,6 +140,19 @@ void main() {
+     expect(find.text('XCTest 增强'), findsNothing);
+   }, variant: ios);
+ 
++  testWidgets('iOS 16 keeps the XCTest route reachable without offering CoreDevice', (tester) async {
++    link = _Link(_status(coreDevice: false));
++    await show(tester);
++    expect(find.text('需要 iOS 17 或更高版本。'), findsOneWidget);
++    expect(
++      find.text('iOS 16 不能使用本机 CoreDevice 直连。可在 Mac 上用 tooling/ios/phone-runner.sh 启动 PhoneRunner，再开启下方 XCTest 增强。'),
++      findsOneWidget,
++    );
++    expect(find.text('导入配对凭据'), findsNothing);
++    expect(find.text('打开开发者连接'), findsNothing);
++    expect(find.text('XCTest 增强'), findsOneWidget);
++  }, variant: ios);
++
+   testWidgets('nothing set up: import is the one step to take, the switch waits for a record', (tester) async {
+     link = _Link(_status());
+     await show(tester);
+@@ -335,6 +350,7 @@ void main() {
+       'schema': 1,
+       'enabled': true,
+       'buildAvailable': true,
++      'coreDeviceSupported': false,
+       'xctestEnabled': false,
+       'pairing': {'present': true, 'storage': 'session', 'code': 'OK'},
+       'legacyPairingNeedsMigration': false,
+@@ -365,6 +381,7 @@ void main() {
+       'clipboard': {'pendingRestore': true, 'pasteMayHaveBeenDispatched': true},
+     });
+     expect(status.storage, PhoneLinkStorage.session);
++    expect(status.coreDeviceSupported, isFalse);
+     expect(status.phase, PhoneLinkPhase.ready);
+     expect(status.checks, {'vpnReachable': true, 'pairingVerified': true});
+     expect(status.lastCheckPhase, PhoneLinkPhase.failed);
+diff --git a/docs/guide/zh/04-phone-control.md b/docs/guide/zh/04-phone-control.md
+index b206db8..71a5829 100644
+--- a/docs/guide/zh/04-phone-control.md
++++ b/docs/guide/zh/04-phone-control.md
+@@ -7,7 +7,7 @@
+ <!-- nav: commonSettings,hubSettingsPhoneControl -->
+ `设置 › 手机操控` · [打开](dshgo://open/phone)
+ 
+-iPhone 使用本机开发者连接（默认路线为 CoreDevice），不使用 Android 无障碍、Shizuku、ADB 或不打扰后台屏。
++iPhone 使用本机开发者连接（默认路线为 CoreDevice，需 iOS 17 或更高版本），不使用 Android 无障碍、Shizuku、ADB 或不打扰后台屏。iOS 16 不能使用 CoreDevice，可在 Mac 上运行 `tooling/ios/phone-runner.sh` 启动 PhoneRunner，再在设置里只开启 **XCTest 增强**；iOS 16 不显示 CoreDevice 的配对、连接和镜像步骤。
+ 
+ 准备步骤：
+ 
+diff --git a/tooling/ios/phone-control/UI-CONTRACT.md b/tooling/ios/phone-control/UI-CONTRACT.md
+index 6278e11..9909ffc 100644
+--- a/tooling/ios/phone-control/UI-CONTRACT.md
++++ b/tooling/ios/phone-control/UI-CONTRACT.md
+@@ -22,7 +22,8 @@
+ 
+ ## 2. 状态字段与连接语义
+ 
+-- 关键状态：`enabled`、`xctestEnabled`、`buildAvailable`（含 native 且 iOS 17+）、`defaultBackend`（固定 `coredevice`）、`appRoutes`、`pairing.{present, storage, code}`、`legacyPairingNeedsMigration`、`connection.{phase, stage, checks, capabilities, code, variant}`、`connected`、`lastCheck`、`ddiCache.{catalogId, downloading, verifiedThisProcess, cachedVariants, readyToMount}`、`operationPending`、`progress`、`clipboard`、`consent`。
++- 关键状态：`enabled`、`xctestEnabled`、`buildAvailable`（含 native 组件；不再要求 iOS 17）、`coreDeviceSupported`（iOS 17+ 为 true；iOS 16 为 false，此时只保留 XCTest / Mac PhoneRunner 路线）、`defaultBackend`（iOS 17+ 固定 `coredevice`，iOS 16 为 `xctest`）、`appRoutes`、`pairing.{present, storage, code}`、`legacyPairingNeedsMigration`、`connection.{phase, stage, checks, capabilities, code, variant}`、`connected`、`lastCheck`、`ddiCache.{catalogId, downloading, verifiedThisProcess, cachedVariants, readyToMount}`、`operationPending`、`progress`、`clipboard`、`consent`。
++- **iOS 16 边界**：本机 CoreDevice / Remote Pairing 服务只存在于 iOS 17+；iOS 16 打开连接页时隐藏 CoreDevice 配对、开关、检查和 DDI 步骤，只显示说明与 XCTest 增强开关。由 Mac 上 `tooling/ios/phone-runner.sh`（`xcodebuild test`）启动并写入 App Group `phone-runner/endpoint.json` 的 PhoneRunner 可供该路线使用；`setEnabled` 在 iOS 16 返回 `ERR_PHONE_CORE_IOS17_REQUIRED`。
+ - `connection.phase` ∈ `idle | starting | ready | stopping | failed | faulted`；`stage` 白名单：`pairing | tunnel | services | verifyingAssets | personalizing | uploading | mounting | refreshingServices`。
+ - `pairing.present` 与旧 `dsh/phone.bridgeListening` 仅表示存在性查询成功，**不等于配对内容可读或连接已就绪**；读取/校验失败报 `.setup` 且不自动转向 Mac runner。
+ - **停止与故障区分**：CoreDevice 停止等待 45 秒仅累计 App 活跃前台时间；清理未确认进入 `faulted`，同进程不启动第二后端抢占或重放；迟到清理确认只更新状态不复原失败调用。
+diff --git a/tooling/ios/phone-self-runner/README.md b/tooling/ios/phone-self-runner/README.md
+index dc3410f..2fc9ace 100644
+--- a/tooling/ios/phone-self-runner/README.md
++++ b/tooling/ios/phone-self-runner/README.md
+@@ -5,7 +5,7 @@ iOS 端上 CoreDevice 与 XCTest 共用的单实例 Rust 原生组件（同源 R
+ ## 两条路线与边界
+ 
+ - **CoreDevice（默认）**：PNG 截图（直接 capture 或同隧道 DVT）、应用列表与启动、有界 HID 触摸/键盘/粘贴。
+-- **XCTest（可选增强）**：需 iOS 17+、开发者模式、RP 配对记录、LocalDevVPN 回环（`10.7.0.1`）与已签名安装的 PhoneRunner；若系统弹出 **Enable UI Automation**，须用户在手机锁屏亲自输入密码，绝不传给 App 或日志。
++- **XCTest（可选增强）**：端上自运行需要 iOS 17+、开发者模式、RP 配对记录、LocalDevVPN 回环（`10.7.0.1`）与已签名安装的 PhoneRunner；若系统弹出 **Enable UI Automation**，须用户在手机锁屏亲自输入密码，绝不传给 App 或日志。iOS 16 不能使用端上自运行或 CoreDevice，但可在 Mac 上运行 `tooling/ios/phone-runner.sh` 启动 PhoneRunner，并通过 App Group 的 `phone-runner/endpoint.json` 使用 XCTest 路线。
+ - 本库不自行选路、不跨路线重试，也不构成终端权限 UI（授权由 Swift 宿主控制）。
+ 
+ ## 构建、许可与验证
+-- 
+2.43.0
+
